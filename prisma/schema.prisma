@@ -216,6 +216,7 @@ model Photo {
   @@index([projectId, capturedAt, id])
   @@index([projectId, createdAt, id])
   @@index([projectId, processingStatus])
+  @@index([processingStatus, updatedAt])
   @@index([groupId])
 }
 
@@ -361,5 +362,6 @@ model StorageCleanup {
   id        String   @id @default(uuid())
   projectId String
   keys      String[]
+  multipart Json     @default("[]")
   createdAt DateTime @default(now())
 }

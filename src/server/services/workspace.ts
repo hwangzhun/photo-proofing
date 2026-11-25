@@ -2,16 +2,17 @@ import { randomUUID } from "node:crypto";
 import { PutObjectCommand } from "@aws-sdk/client-s3";
 import sharp from "sharp";
 import { z } from "zod";
-import { workspaceInput } from "@/schemas/workspace";
+import { watermarkInput, workspaceInput } from "@/schemas/workspace";
 import { db } from "@/server/db";
 import { HttpError } from "@/server/http";
 import { enqueue, queues } from "@/server/jobs/queue";
-import { bucket, removeObjects, s3 } from "@/server/storage/s3";
+import { removeObjects } from "@/server/storage/objects";
+import { newStorageKey, objectTarget } from "@/server/storage/targets";
 import { lockProject, planCleanup } from "./projects";
 
 export async function updateWorkspace(
   ownerId: string,
-  values: z.output<typeof workspaceInput>,
+  values: Partial<z.output<typeof workspaceInput>>,
   file: File | undefined,
   clear: boolean,
 ) {
@@ -33,11 +34,16 @@ export async function updateWorkspace(
     } catch {
       throw new HttpError(422, "请选择有效的静态 PNG 文件");
     }
-    newLogo = `workspaces/${ownerId}/${randomUUID()}.png`;
-    await s3.send(
+    newLogo = await newStorageKey(
+      db,
+      ownerId,
+      `workspaces/${ownerId}/${randomUUID()}.png`,
+    );
+    const target = await objectTarget(newLogo);
+    await target.client.send(
       new PutObjectCommand({
-        Bucket: bucket,
-        Key: newLogo,
+        Bucket: target.bucket,
+        Key: target.key,
         Body: resized,
         ContentType: "image/png",
       }),
@@ -51,10 +57,16 @@ export async function updateWorkspace(
           where: { ownerId },
         });
         const logo = newLogo || (clear ? null : previous?.logo || null);
-        if (values.watermark.mode === "logo" && !logo)
+        const workspace = {
+          studioName: values.studioName ?? previous?.studioName ?? "摄影工作室",
+          timezone: values.timezone ?? previous?.timezone ?? "Asia/Shanghai",
+        };
+        const watermark =
+          values.watermark ??
+          watermarkInput.parse(previous?.defaultWatermark || {});
+        if (watermark.mode === "logo" && !logo)
           throw new HttpError(422, "请先上传 PNG Logo 或切换为文字水印");
-        const { watermark, ...settings } = values;
-        const data = { ...settings, logo, defaultWatermark: watermark };
+        const data = { ...workspace, logo, defaultWatermark: watermark };
         await tx.workspaceSettings.upsert({
           where: { ownerId },
           update: data,
@@ -64,9 +76,10 @@ export async function updateWorkspace(
           await planCleanup(tx, ownerId, [previous.logo]);
         if (
           previous?.logo !== logo ||
-          previous?.studioName !== values.studioName ||
-          JSON.stringify(previous?.defaultWatermark) !==
-            JSON.stringify(watermark)
+          previous?.studioName !== workspace.studioName ||
+          JSON.stringify(
+            watermarkInput.parse(previous?.defaultWatermark || {}),
+          ) !== JSON.stringify(watermark)
         ) {
           const projects = await tx.project.findMany({
             where: { ownerId, settings: { path: ["watermark"], equals: true } },

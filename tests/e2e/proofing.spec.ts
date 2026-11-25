@@ -145,9 +145,21 @@ test("管理员上传照片，客户标记、保存、提交和重新开放", as
     ).toHaveAttribute("aria-pressed", "false");
     await gallery.getByRole("button", { name: "排除 样片-001.jpg" }).click();
     await saved();
+    const photo = gallery.getByRole("button", { name: "查看 样片-001.jpg" });
+    const excluded = photo.getByText("已排除", { exact: true });
+    await expect(excluded).toBeVisible();
+    await expect(photo.locator("img")).toHaveCSS("opacity", "0.55");
     await expect(
       gallery.getByRole("button", { name: "待定 样片-001.jpg" }),
     ).toHaveAttribute("aria-pressed", "false");
+    await photo.click();
+    const viewer = gallery.locator(".yarl__portal");
+    await expect(viewer.getByText("已排除", { exact: true })).toBeVisible();
+    await viewer.getByRole("button", { name: "排除 样片-001.jpg" }).click();
+    await expect(viewer.getByText("已排除", { exact: true })).toHaveCount(0);
+    await viewer.getByRole("button", { name: "关闭大图" }).click();
+    await saved();
+    await expect(excluded).toHaveCount(0);
     await gallery.getByRole("button", { name: "备注 样片-001.jpg" }).click();
     await gallery
       .getByRole("textbox", { name: "照片备注" })
@@ -191,6 +203,10 @@ test("管理员上传照片，客户标记、保存、提交和重新开放", as
       .check();
     await gallery.getByRole("button", { name: "精修", exact: true }).click();
     await saved();
+    await gallery.getByRole("button", { name: "排除 样片-002.jpg" }).click();
+    await saved();
+    const tasksUrl = projectApi + "/retouch";
+    expect((await (await page.request.get(tasksUrl)).json()).total).toBe(0);
     const forbidden = await customer.request.get(
       galleryApi + "/photos?photo=" + items[0].id + "&v=ORIGINAL",
       { maxRedirects: 0 },
@@ -225,6 +241,28 @@ test("管理员上传照片，客户标记、保存、提交和重新开放", as
     await expect(
       gallery.getByRole("button", { name: "已提交", exact: true }),
     ).toBeDisabled();
+    await expect(
+      gallery
+        .getByRole("button", { name: "查看 样片-002.jpg" })
+        .getByText("已排除", { exact: true }),
+    ).toBeVisible();
+    expect((await (await page.request.get(projectApi)).json()).status).toBe(
+      "RETOUCHING",
+    );
+    const submittedTasks = await (await page.request.get(tasksUrl)).json();
+    expect(submittedTasks.items).toEqual([
+      expect.objectContaining({
+        filename: "样片-001.jpg",
+        status: "PENDING",
+        note: "保留自然肤色",
+      }),
+    ]);
+    const replay = await customer.request.post(galleryApi + "/submit", {
+      headers: origin,
+      data: { revision: state.revision },
+    });
+    expect(replay.ok()).toBeTruthy();
+    expect((await (await page.request.get(tasksUrl)).json()).total).toBe(1);
     const locked = await customer.request.post(galleryApi + "/selections", {
       headers: origin,
       data: {
@@ -237,6 +275,10 @@ test("管理员上传照片，客户标记、保存、提交和重新开放", as
     expect(resultResponse.ok()).toBeTruthy();
     const { submissions } = await resultResponse.json();
     expect(submissions).toHaveLength(1);
+    await page.getByRole("tab", { name: "修图任务" }).click();
+    await expect(
+      page.getByRole("row").filter({ hasText: "样片-001.jpg" }),
+    ).toContainText("待精修");
     await page.getByRole("tab", { name: "客户选片" }).click();
     await expect(page.getByText("保留自然肤色", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "照片网格" }).click();
@@ -305,19 +347,7 @@ test("管理员上传照片，客户标记、保存、提交和重新开放", as
     expect((await customer.request.get(jobPath + "?download=1")).status()).toBe(
       401,
     );
-    expect(
-      (
-        await page.request.post(projectApi + "/retouch", {
-          headers: origin,
-          data: { submissionId: identity.submissionId },
-        })
-      ).ok(),
-    ).toBeTruthy();
-    const tasks = await (
-      await page.request.get(projectApi + "/retouch")
-    ).json();
-    expect(tasks.items[0].note).toBe("保留自然肤色");
-    const task = tasks.items[0].id;
+    const task = submittedTasks.items[0].id;
     expect(
       (
         await page.request.patch(projectApi + "/retouch", {
@@ -345,6 +375,19 @@ test("管理员上传照片，客户标记、保存、提交和重新开放", as
         ).json()
       ).items[0].internalNote,
     ).toBe("摄影师私有备忘");
+    const regenerate = await page.request.post(tasksUrl, {
+      headers: origin,
+      data: { submissionId: identity.submissionId },
+    });
+    expect(regenerate.ok()).toBeTruthy();
+    expect(await regenerate.json()).toEqual({ count: 0 });
+    expect((await (await page.request.get(tasksUrl)).json()).items[0]).toEqual(
+      expect.objectContaining({
+        id: task,
+        status: "DONE",
+        internalNote: "摄影师私有备忘",
+      }),
+    );
     expect(
       await (await customer.request.get(galleryApi + "/photos")).text(),
     ).not.toContain("摄影师私有备忘");

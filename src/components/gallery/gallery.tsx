@@ -66,7 +66,11 @@ import {
 } from "@/components/ui/select";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api } from "@/lib/api";
-import { filters, type projectSettings } from "@/schemas/project";
+import {
+  filters,
+  selectionLabels,
+  type projectSettings,
+} from "@/schemas/project";
 import type { PhotoMark, SelectionPatch, Summary } from "@/schemas/selection";
 import { useSelection } from "./use-selection";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -111,6 +115,15 @@ const actionDetails = [
   ["note", "备注", MessageSquare, "note"],
 ] as const;
 type Action = (typeof actionDetails)[number][0];
+
+function RejectedBadge() {
+  return (
+    <span className="gallery-rejected-badge">
+      <CircleX size={14} aria-hidden="true" />
+      {selectionLabels.REJECTED}
+    </span>
+  );
+}
 
 export function Gallery({
   token,
@@ -404,10 +417,7 @@ export function Gallery({
       spacing: 8,
       componentsProps: {
         wrapper: ({ photo }: { photo: AlbumPhoto }) => ({
-          className:
-            mark(photo.item).status === "SELECTED"
-              ? "gallery-photo-selected"
-              : undefined,
+          className: `gallery-photo-${mark(photo.item).status.toLowerCase()}`,
         }),
         image: ({ photo }: { photo: AlbumPhoto }) => ({
           loading: "lazy" as const,
@@ -437,6 +447,7 @@ export function Gallery({
           >
             {/* eslint-disable-next-line @next/next/no-img-element -- The album provides resized, authorized image URLs. */}
             <img {...props} alt={photo.item.filename || "相册照片"} />
+            {mark(photo.item).status === "REJECTED" && <RejectedBadge />}
           </button>
         ),
       },
@@ -761,6 +772,14 @@ export function Gallery({
           plugins={[Zoom, Thumbnails, Fullscreen, Counter]}
           zoom={{ scrollToZoom: true, maxZoomPixelRatio: 2.5 }}
           carousel={{ preload: 1 }}
+          render={{
+            controls: () =>
+              active && mark(active).status === "REJECTED" ? (
+                <div className="gallery-rejected-viewer">
+                  <RejectedBadge />
+                </div>
+              ) : null,
+          }}
           toolbar={{
             buttons: [
               active && (
@@ -849,7 +868,7 @@ export function Gallery({
           <AlertDialogHeader>
             <AlertDialogTitle>确认提交选片？</AlertDialogTitle>
             <AlertDialogDescription>
-              提交后可查看结果。如需调整，请联系摄影师重新开放。
+              确认后，已选精修照片会进入摄影师的修图任务。如需调整，请联系摄影师重新开放。
             </AlertDialogDescription>
           </AlertDialogHeader>
           <div className="grid gap-1 text-sm">

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { Prisma } from "@prisma/client";
 import { db } from "@/server/db";
 import { HttpError, must } from "@/server/http";
 import { selectedSubmission } from "./exports";
@@ -78,6 +79,22 @@ export async function listTasks(
   };
 }
 
+export function createSubmissionTasks(
+  tx: Prisma.TransactionClient,
+  projectId: string,
+  submissionId: string,
+  photoIds: string[],
+) {
+  return tx.retouchTask.createMany({
+    data: photoIds.map((photoId) => ({
+      projectId,
+      photoId,
+      selectionSubmissionId: submissionId,
+    })),
+    skipDuplicates: true,
+  });
+}
+
 export async function createTasks(
   ownerId: string,
   projectId: string,
@@ -105,15 +122,16 @@ export async function createTasks(
     });
     if (!photos.length)
       throw new HttpError(409, "此提交没有可用于生成任务的精修照片");
-    const result = await tx.retouchTask.createMany({
-      data: photos.map((photo) => ({
-        projectId,
-        photoId: photo.id,
-        selectionSubmissionId: submissionId,
-      })),
-      skipDuplicates: true,
-    });
-    if (project.status === "SUBMITTED")
+    const result = await createSubmissionTasks(
+      tx,
+      projectId,
+      submissionId,
+      photos.map((photo) => photo.id),
+    );
+    if (
+      project.status === "SUBMITTED" ||
+      (result.count && project.status === "COMPLETED")
+    )
       await tx.project.update({
         where: { id: projectId },
         data: { status: "RETOUCHING" },

@@ -64,18 +64,40 @@ enum ExportType {
   PACKAGE
 }
 
+enum StorageProvider {
+  ALIYUN
+  QINIU
+  TENCENT
+}
+
 model User {
-  id            String             @id
-  name          String
-  email         String             @unique
-  emailVerified Boolean            @default(false)
-  image         String?
-  createdAt     DateTime           @default(now())
-  updatedAt     DateTime           @updatedAt
-  sessions      Session[]
-  accounts      Account[]
-  projects      Project[]
-  workspace     WorkspaceSettings?
+  id             String             @id
+  name           String
+  email          String             @unique
+  emailVerified  Boolean            @default(false)
+  image          String?
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+  sessions       Session[]
+  accounts       Account[]
+  projects       Project[]
+  workspace      WorkspaceSettings?
+  storageConfigs StorageConfig[]
+}
+
+model StorageConfig {
+  id          String          @id @default(uuid())
+  ownerId     String
+  owner       User            @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  provider    StorageProvider
+  region      String
+  bucket      String
+  endpoint    String?
+  credentials String
+  active      Boolean         @default(false)
+
+  @@unique([ownerId, provider, region, bucket])
+  @@index([ownerId, active])
 }
 
 model Session {

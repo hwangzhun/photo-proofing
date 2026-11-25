@@ -7,11 +7,8 @@ import {
 } from "../src/server/image-processing/process";
 import { queues, startBoss } from "../src/server/jobs/queue";
 import { sweepExpiredRecords } from "../src/server/jobs/sweep";
-import {
-  abortMultipart,
-  numberEnv,
-  removeObjects,
-} from "../src/server/storage/s3";
+import { abortMultipart, removeObjects } from "../src/server/storage/objects";
+import { numberEnv } from "../src/server/storage/s3";
 import { z } from "zod";
 
 async function main() {

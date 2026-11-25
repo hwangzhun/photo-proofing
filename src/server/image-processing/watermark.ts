@@ -1,7 +1,7 @@
 import sharp from "sharp";
 import { GetObjectCommand } from "@aws-sdk/client-s3";
 import { watermarkInput } from "@/schemas/workspace";
-import { bucket, s3 } from "@/server/storage/s3";
+import { objectTarget } from "@/server/storage/targets";
 
 const escapeMarkup = (text: string) =>
   text.replace(
@@ -26,8 +26,9 @@ export async function createWatermarker(
   let logo: Buffer | undefined;
   if (options.mode === "logo") {
     if (!workspace?.logo) throw new Error("需要配置 PNG Logo");
-    const response = await s3.send(
-      new GetObjectCommand({ Bucket: bucket, Key: workspace.logo }),
+    const target = await objectTarget(workspace.logo);
+    const response = await target.client.send(
+      new GetObjectCommand({ Bucket: target.bucket, Key: target.key }),
     );
     if (
       !response.Body ||

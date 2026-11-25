@@ -1,10 +1,4 @@
-import {
-  S3Client,
-  GetObjectCommand,
-  DeleteObjectsCommand,
-  AbortMultipartUploadCommand,
-} from "@aws-sdk/client-s3";
-import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { S3Client } from "@aws-sdk/client-s3";
 
 const region = process.env.S3_REGION || "us-east-1";
 export const bucket = process.env.S3_BUCKET || "photo-proofing";
@@ -29,57 +23,6 @@ export const browserS3 = new S3Client({
   endpoint:
     process.env.S3_PUBLIC_ENDPOINT || process.env.S3_ENDPOINT || undefined,
 });
-
-export function signedImage(key: string, filename?: string) {
-  const encoded =
-    filename &&
-    encodeURIComponent(filename).replace(
-      /['()*]/g,
-      (c) => `%${c.charCodeAt(0).toString(16)}`,
-    );
-  return getSignedUrl(
-    browserS3,
-    new GetObjectCommand({
-      Bucket: bucket,
-      Key: key,
-      ...(encoded
-        ? {
-            ResponseContentDisposition: `attachment; filename*=UTF-8''${encoded}`,
-          }
-        : {}),
-    }),
-    { expiresIn: 180 },
-  );
-}
-
-export async function removeObjects(keys: string[]) {
-  for (let start = 0; start < keys.length; start += 1000) {
-    const result = await s3.send(
-      new DeleteObjectsCommand({
-        Bucket: bucket,
-        Delete: {
-          Objects: keys.slice(start, start + 1000).map((Key) => ({ Key })),
-          Quiet: true,
-        },
-      }),
-    );
-    if (result.Errors?.length) throw new Error("文件删除失败");
-  }
-}
-
-export async function abortMultipart(key: string, uploadId: string) {
-  try {
-    await s3.send(
-      new AbortMultipartUploadCommand({
-        Bucket: bucket,
-        Key: key,
-        UploadId: uploadId,
-      }),
-    );
-  } catch (error) {
-    if (!(error instanceof Error) || error.name !== "NoSuchUpload") throw error;
-  }
-}
 
 export function numberEnv(
   key: string,

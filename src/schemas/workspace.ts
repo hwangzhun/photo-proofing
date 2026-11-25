@@ -17,7 +17,7 @@ export const watermarkInput = z.object({
   size: z.coerce.number().int().min(10).max(75).default(28),
   rotation: z.coerce.number().int().min(-60).max(60).default(0),
 });
-export const workspaceInput = z.object({
+export const studioInput = z.object({
   studioName: z.string().trim().min(1).max(100),
   timezone: z
     .string()
@@ -30,5 +30,5 @@ export const workspaceInput = z.object({
         return false;
       }
     }),
-  watermark: watermarkInput,
 });
+export const workspaceInput = studioInput.extend({ watermark: watermarkInput });

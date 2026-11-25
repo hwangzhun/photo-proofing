@@ -6,7 +6,7 @@ import { HttpError } from "@/server/http";
 import { formatDate } from "@/lib/dates";
 import { cookieValid, findShare, shareCookie } from "@/server/services/shares";
 import { gallerySettings, summary } from "@/server/services/selections";
-import { signedImage } from "@/server/storage/s3";
+import { signedImage } from "@/server/storage/objects";
 import { GalleryEntry } from "@/components/gallery/entry";
 import { Gallery } from "@/components/gallery/gallery";
 

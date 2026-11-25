@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { admin, HttpError, route } from "@/server/http";
 import { authorizedJob } from "@/server/services/exports";
-import { signedImage } from "@/server/storage/s3";
+import { signedImage } from "@/server/storage/objects";
 export function GET(
   request: Request,
   { params }: { params: Promise<{ id: string }> },

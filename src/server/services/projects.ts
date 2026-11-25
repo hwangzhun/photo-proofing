@@ -2,7 +2,7 @@ import { Prisma, type ProjectStatus } from "@prisma/client";
 import { db } from "@/server/db";
 import { HttpError, must } from "@/server/http";
 import { enqueue, queues } from "@/server/jobs/queue";
-import { signedImage } from "@/server/storage/s3";
+import { signedImage } from "@/server/storage/objects";
 import { projectInput } from "@/schemas/project";
 import type { z } from "zod";
 
@@ -175,7 +175,7 @@ export async function deleteProject(ownerId: string, projectId: string) {
       });
       const exports = await tx.exportJob.findMany({
         where: { projectId },
-        select: { id: true },
+        select: { id: true, storageKey: true },
       });
       await planCleanup(
         tx,
@@ -183,7 +183,10 @@ export async function deleteProject(ownerId: string, projectId: string) {
         [
           ...photos.map((p) => p.storageKey),
           ...photos.flatMap((p) => p.variants.map((v) => v.storageKey)),
-          ...exports.map((e) => `projects/${projectId}/exports/${e.id}.zip`),
+          ...exports.map(
+            (job) =>
+              job.storageKey || `projects/${projectId}/exports/${job.id}.zip`,
+          ),
         ],
         photos.flatMap((photo) =>
           photo.uploadId

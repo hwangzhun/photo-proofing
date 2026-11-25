@@ -2,7 +2,7 @@ import { Prisma, type Photo, type VariantType } from "@prisma/client";
 import { z } from "zod";
 import { db } from "@/server/db";
 import { HttpError, must } from "@/server/http";
-import { signedImage } from "@/server/storage/s3";
+import { signedImage } from "@/server/storage/objects";
 import { lockProject, ownedProject, planCleanup } from "./projects";
 
 export const photoQuery = z.object({

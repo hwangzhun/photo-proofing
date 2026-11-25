@@ -12,7 +12,7 @@
 2. 在「照片管理」批量上传 JPG、PNG 或 WebP。等待 Worker 生成缩略图和预览图，可以设置分组、封面及推荐照片。
 3. 在项目概览创建客户分享链接，按需填写密码及有效期。各链接保存独立的选片记录。
 4. 客户在手机或电脑浏览器选片。确认提交后，摄影师可在「客户选片」查看结果、复制文件名、导出表格或生成 ZIP。需要客户继续修改时，在分享链接处重新开放。
-5. 从指定的提交版本创建精修任务，在「修图任务」管理状态和内部备注。
+5. 客户确认提交后，系统自动为已选精修照片创建任务。在「修图任务」管理状态和内部备注。升级前的历史提交可在项目的「客户选片」选择版本，再点「补建修图任务」。
 
 ## 使用 Docker Compose
 
@@ -23,11 +23,11 @@ cp .env.example .env
 chmod 600 .env
 ```
 
-写入独立随机的 `BETTER_AUTH_SECRET`、数据库密码和对象存储凭证，并保持 `DATABASE_URL` 和 `POSTGRES_PASSWORD` 一致。数据库地址填写 `db:5432`。可用 `openssl rand -hex 32` 生成随机值。数据库密码包含 URL 保留字符时，须在 `DATABASE_URL` 中编码。
+写入独立随机的 `BETTER_AUTH_SECRET`、数据库密码和对象存储凭证，并保持 `DATABASE_URL` 和 `POSTGRES_PASSWORD` 一致。数据库地址填写 `db:5432`。可用 `openssl rand -hex 32` 生成随机值。数据库密码包含 URL 保留字符时，须在 `DATABASE_URL` 中编码。示例配置通过 `COMPOSE_FILE` 默认启用保存在服务器数据卷的 SeaweedFS。
 
 ### 使用外部 S3 兼容存储
 
-先创建私有桶，给应用身份授予桶内的读取、上传、删除和分片操作权限。将服务端入口配置为 `S3_ENDPOINT`，将浏览器可解析的入口配置为 `S3_PUBLIC_ENDPOINT`。两者必须指向同一桶。浏览器端 URL 会参与签名，反向代理须保留请求 Host。使用 Amazon S3 默认区域端点时可将这两个变量留空并指定 `S3_REGION`。
+如果部署默认存储使用外部 S3，将 `COMPOSE_FILE` 改为 `docker-compose.yml`。先创建私有桶，给应用身份授予桶内的读取、上传、删除和分片操作权限。将服务端入口配置为 `S3_ENDPOINT`，将浏览器可解析的入口配置为 `S3_PUBLIC_ENDPOINT`，并根据站点入口配置 `CADDY_SITE`。两个存储端点必须指向同一桶。浏览器端 URL 会参与签名，反向代理须保留请求 Host。使用 Amazon S3 默认区域端点时可将这两个变量留空并指定 `S3_REGION`。
 
 ```sh
 docker compose build web
@@ -106,6 +106,24 @@ unset proofing_admin_password
 }
 ```
 
+### 在后台配置云存储
+
+在云服务控制台将桶或空间设为私有，去除桶策略及已有对象上的匿名读写授权。为应用凭证授予桶内对象读取、上传、删除和分片操作权限。浏览器通过可访问的 HTTPS 存储端点使用短期签名上传和读取。CORS 配置浏览器跨域请求，访问权限由存储服务校验。
+
+打开「系统设置 → 对象存储」，选择服务，填写地域代码、桶名和访问密钥。点击「测试连接」检查签名读写、测试对象的匿名读写拒绝、CORS 和测试对象清理。点击「保存存储设置」会重新测试，通过后启用。已有云存储配置也可以用「测试连接」复查。对已保存的桶，两个密钥字段同时留空可沿用当前凭证。更新密钥前，确保新凭证有权访问该桶中的已有对象。
+
+| 服务 | 地域示例 | 桶名与访问域名 |
+| --- | --- | --- |
+| 阿里云 OSS | `cn-hangzhou` | 使用普通私有桶。默认使用 OSS S3 兼容公网端点。按账户和地域要求绑定 HTTPS 自定义域名后，将域名加入 `OSS_CUSTOM_ENDPOINTS`，再在后台选用。 |
+| 七牛云 Kodo | `cn-east-1` | 使用私有空间，填写七牛控制台显示的 S3 空间名和 S3 Region ID。 |
+| 腾讯云 COS | `ap-guangzhou` | 使用私有读写，填写包含 APPID 的完整桶名，例如 `studio-photos-1250000000`。 |
+
+配置本节上方的 CORS 规则，使用站点实际 Origin 并公开 `ETag`。切换后，新原图、工作室 Logo 和新导出写入选定存储，照片的衍生图继续写入原图所在存储。保留历史桶、原有 `S3_*` 配置及其访问权限仍是读取旧文件的前提。已有部署继续使用原来的 `S3_*` 作为部署默认存储。
+
+### 水印设置
+
+打开「系统设置 → 水印」，选择文字或工作室 PNG Logo，点击示意面板选择位置，再用滑块调整不透明度、尺寸和旋转。右侧实时显示由服务端合成的效果。Logo 在「工作室」上传。保存后，已启用水印的项目会重新生成客户预览图。
+
 ## 原生开发环境
 
 Windows 可在 WSL 2 使用以下 Linux 流程，或用 Windows 版 Node、PostgreSQL 和 Python。PowerShell 使用 `Copy-Item .env.example .env`，可将本地密码文件通过 `Get-Content -Raw` 管道交给 `pnpm admin:create`。Windows 原生终端若从脚本写入中文文本，请保持 UTF-8。Linux 安装 Node.js 24、PostgreSQL、Python 3 和中文字体，例如 Debian 或 Ubuntu 的 `fonts-noto-cjk`。也可通过 Docker 启动数据库和存储，再用原生 Node 开发。
@@ -118,7 +136,7 @@ pnpm db:generate
 pnpm db:migrate
 ```
 
-迁移前在 PostgreSQL 中创建专用用户和数据库，并配置 `DATABASE_URL`。使用本地运行的私有 S3 兼容桶或测试桶。在两个终端分别运行 `pnpm dev` 和 `pnpm worker`。管理员初始化使用相同的 stdin 流程，将容器命令换成 `pnpm admin:create admin@example.com 摄影师`。默认入口为 `http://localhost:3000`。
+迁移前在 PostgreSQL 中创建专用用户和数据库，并配置 `DATABASE_URL`。使用本地运行的私有 S3 兼容桶或测试桶。原生运行 Web 时把示例中的 `S3_ENDPOINT` 改为本机可以解析的存储地址，例如 `http://localhost:8333`。在两个终端分别运行 `pnpm dev` 和 `pnpm worker`。管理员初始化使用相同的 stdin 流程，将容器命令换成 `pnpm admin:create admin@example.com 摄影师`。默认入口为 `http://localhost:3000`。
 
 | 变量                                           | 用途                                                     |
 | ---------------------------------------------- | -------------------------------------------------------- |
@@ -129,6 +147,7 @@ pnpm db:migrate
 | `S3_REGION`、`S3_BUCKET`                       | 默认 `us-east-1` 和 `photo-proofing`                     |
 | `S3_ACCESS_KEY_ID`、`S3_SECRET_ACCESS_KEY`     | 私有桶的访问凭证                                         |
 | `S3_FORCE_PATH_STYLE`                          | SeaweedFS 用 `true`，Amazon S3 可用虚拟主机方式          |
+| `OSS_CUSTOM_ENDPOINTS`                         | 可选，逗号分隔的可信 HTTPS OSS 自定义域名，填写完整 Origin。变更后重建 Web 镜像，更新 Web 和 Worker 的环境。 |
 | `UPLOAD_MAX_SIZE`、`UPLOAD_CONCURRENCY`        | 默认单文件 50 MiB，每次并行传输 3 张                     |
 | `IMAGE_WORKER_CONCURRENCY`、`IMAGE_MAX_PIXELS` | 默认并行处理 2 张，单张最多 6,000 万像素                 |
 | `TZ`                                           | 容器默认 `Asia/Shanghai`，数据库以 UTC 保存时间          |
@@ -146,7 +165,7 @@ Windows 可将 `python3` 改为 `python` 或 `py -3`。逗号分隔的 TXT 加 `
 
 ## 备份与恢复
 
-停止 Web 和 Worker 后做一致性备份，也可在存储和数据库支持同一静态恢复点的环境中使用快照。备份 PostgreSQL 转储、完整对象桶及加密保管的 `.env`。备份期间保留 Share Token 的加密密钥。下面命令以外部 S3 或已停写的内置桶为例，使用先前启动服务时的 Compose 参数。
+停止 Web 和 Worker 后做一致性备份，也可在存储和数据库支持同一静态恢复点的环境中使用快照。备份 PostgreSQL 转储、当前和历史存储桶及加密保管的 `.env`。恢复需要备份时使用的 `BETTER_AUTH_SECRET`，以解密 Share Token 和云桶密钥。下面命令以外部 S3 或已停写的内置桶为例，使用先前启动服务时的 Compose 参数。
 
 ```sh
 mkdir -p backup

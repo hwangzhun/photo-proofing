@@ -3,6 +3,8 @@ import { db } from "@/server/db";
 import { admin } from "@/server/http";
 import { bucket } from "@/server/storage/s3";
 import { defaultTimeZone, formatDate } from "@/lib/dates";
+import { storageLabels } from "@/schemas/storage";
+import { buttonVariants } from "@/components/ui/button";
 
 const bytes = (number: number) =>
   number >= 1024 ** 3
@@ -10,8 +12,8 @@ const bytes = (number: number) =>
     : (number / 1024 ** 2).toFixed(2) + " MB";
 export default async function Storage() {
   const { id: ownerId } = await admin();
-  const [originals, variants, projects, exports, workspace] = await Promise.all(
-    [
+  const [originals, variants, projects, exports, workspace, activeStorage] =
+    await Promise.all([
       db.photo.aggregate({
         where: { project: { ownerId }, processingStatus: { not: "UPLOADING" } },
         _count: true,
@@ -47,15 +49,29 @@ export default async function Storage() {
         where: { ownerId },
         select: { timezone: true },
       }),
-    ],
-  );
+      db.storageConfig.findFirst({
+        where: { ownerId, active: true },
+        select: { provider: true, bucket: true },
+      }),
+    ]);
   return (
     <>
       <div className="page-title">
         <div>
           <h1>存储管理</h1>
-          <p>私有存储桶 {bucket}</p>
+          <p>
+            新文件写入{" "}
+            {activeStorage
+              ? `${storageLabels[activeStorage.provider]} · ${activeStorage.bucket}`
+              : `服务器默认存储 · ${bucket}`}
+          </p>
         </div>
+        <Link
+          href="/settings?section=storage"
+          className={buttonVariants({ variant: "outline" })}
+        >
+          对象存储设置
+        </Link>
       </div>
       <div className="mb-4 grid gap-3 sm:grid-cols-3">
         {[

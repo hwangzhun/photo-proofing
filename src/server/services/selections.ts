@@ -1,10 +1,11 @@
-import { Prisma } from "@prisma/client";
+import { Prisma, type ProjectStatus } from "@prisma/client";
 import { z } from "zod";
 import { projectSettings } from "@/schemas/project";
 import { snapshotRow, type SelectionPatch } from "@/schemas/selection";
 import { db } from "@/server/db";
 import { HttpError } from "@/server/http";
 import { lockProject } from "./projects";
+import { createSubmissionTasks } from "./retouch";
 import {
   findShare,
   liveShare,
@@ -198,9 +199,11 @@ export async function submitSelections(
         include: { photo: { include: { group: true } } },
         orderBy: [{ photo: { originalFilename: "asc" } }, { photoId: "asc" }],
       });
-      const selected = photos.filter((row) => row.status === "SELECTED").length;
+      const selectedIds = photos
+        .filter((row) => row.status === "SELECTED")
+        .map((row) => row.photoId);
       checkQuota(
-        selected,
+        selectedIds.length,
         link.project.selectionLimit,
         link.project.allowExtraSelection,
         link.project.requireExactCount,
@@ -211,7 +214,8 @@ export async function submitSelections(
         _max: { version: true },
       });
       const now = new Date();
-      await tx.selectionSubmission.create({
+      const submission = await tx.selectionSubmission.create({
+        select: { id: true },
         data: {
           projectId: link.projectId,
           selectionSessionId: link.selection.id,
@@ -236,6 +240,13 @@ export async function submitSelections(
           },
         },
       });
+      if (selectedIds.length)
+        await createSubmissionTasks(
+          tx,
+          link.projectId,
+          submission.id,
+          selectedIds,
+        );
       link.selection = await tx.selectionSession.update({
         where: { id: link.selection.id },
         data: {
@@ -251,11 +262,22 @@ export async function submitSelections(
           shareLink: liveShare(now),
         },
       });
-      const status = ["WAITING", "SELECTING"].includes(link.project.status)
-        ? remaining
+      let status: ProjectStatus | undefined;
+      if (["WAITING", "SELECTING"].includes(link.project.status)) {
+        const hasPendingTasks =
+          !remaining &&
+          (selectedIds.length ||
+            (await tx.retouchTask.count({
+              where: { projectId: link.projectId, status: { not: "DONE" } },
+            })));
+        status = remaining
           ? "SELECTING"
-          : "SUBMITTED"
-        : undefined;
+          : hasPendingTasks
+            ? "RETOUCHING"
+            : "SUBMITTED";
+      } else if (link.project.status === "COMPLETED" && selectedIds.length) {
+        status = "RETOUCHING";
+      }
       await tx.project.update({
         where: { id: link.projectId },
         data: { status, updatedAt: now },

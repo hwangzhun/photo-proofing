@@ -12,7 +12,8 @@ import { projectSettings } from "@/schemas/project";
 import { createWatermarker } from "./watermark";
 import { lockProject } from "@/server/services/projects";
 import { enqueue, queues } from "@/server/jobs/queue";
-import { bucket, numberEnv, s3 } from "@/server/storage/s3";
+import { numberEnv } from "@/server/storage/s3";
+import { objectTarget, splitStorageKey } from "@/server/storage/targets";
 
 export const variants = [
   { type: "THUMB", size: 480, quality: 75 },
@@ -56,8 +57,9 @@ export async function processPhoto(
       ? await createWatermarker(photo.project.owner.workspace)
       : null;
     const inputPath = join(directory, "original");
-    const original = await s3.send(
-      new GetObjectCommand({ Bucket: bucket, Key: photo.storageKey }),
+    const target = await objectTarget(photo.storageKey);
+    const original = await target.client.send(
+      new GetObjectCommand({ Bucket: target.bucket, Key: target.key }),
     );
     if (
       !(original.Body instanceof Readable) ||
@@ -161,10 +163,10 @@ export async function processPhoto(
             /original\.[^.]+$/,
             `${type.toLowerCase()}.webp`,
           );
-          await s3.send(
+          await target.client.send(
             new PutObjectCommand({
-              Bucket: bucket,
-              Key: storageKey,
+              Bucket: target.bucket,
+              Key: splitStorageKey(storageKey).key,
               Body: output.data,
               ContentType: "image/webp",
               CacheControl: "private, max-age=120",

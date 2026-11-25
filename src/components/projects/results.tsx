@@ -164,10 +164,16 @@ export function Results({ projectId }: { projectId: string }) {
         await json("/api/exports", "POST", { projectId, submissionId, type });
         await metadata.refetch();
       } else {
-        await json(`/api/projects/${projectId}/retouch`, "POST", {
-          submissionId,
-        });
-        toast.success("已生成修图任务");
+        const { count } = await json<{ count: number }>(
+          `/api/projects/${projectId}/retouch`,
+          "POST",
+          {
+            submissionId,
+          },
+        );
+        toast.success(
+          count ? `已补建 ${count} 项修图任务` : "该提交的修图任务已存在",
+        );
         await results.refetch();
       }
     } catch (error) {
@@ -330,7 +336,7 @@ export function Results({ projectId }: { projectId: string }) {
               disabled={busy}
               onClick={() => start("tasks")}
             >
-              生成修图任务
+              补建修图任务
             </Button>
           </>
         )}

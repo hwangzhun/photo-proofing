@@ -275,12 +275,21 @@ export async function manageShare(
           },
         });
         if (!open) {
-          const hasSubmission = await tx.selectionSubmission.count({
-            where: { projectId },
-          });
+          const [hasSubmission, hasPendingTasks] = await Promise.all([
+            tx.selectionSubmission.count({ where: { projectId } }),
+            tx.retouchTask.count({
+              where: { projectId, status: { not: "DONE" } },
+            }),
+          ]);
           await tx.project.update({
             where: { id: projectId },
-            data: { status: hasSubmission ? "SUBMITTED" : "DRAFT" },
+            data: {
+              status: hasPendingTasks
+                ? "RETOUCHING"
+                : hasSubmission
+                  ? "SUBMITTED"
+                  : "DRAFT",
+            },
           });
         }
       }

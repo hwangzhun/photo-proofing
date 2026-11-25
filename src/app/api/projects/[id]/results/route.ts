@@ -4,7 +4,7 @@ import { admin, must, route } from "@/server/http";
 import { listPhotos, photoFilter, photoQuery } from "@/server/services/photos";
 import { selectedSubmission } from "@/server/services/exports";
 import { ownedProject } from "@/server/services/projects";
-import { signedImage } from "@/server/storage/s3";
+import { signedImage } from "@/server/storage/objects";
 const input = z.object({
   submission: z.uuid().optional(),
   session: z.uuid().optional(),

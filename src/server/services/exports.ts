@@ -1,4 +1,5 @@
 import { Readable, PassThrough } from "node:stream";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { ZipArchive } from "archiver";
 import ExcelJS from "exceljs";
@@ -12,7 +13,7 @@ import { HttpError, must } from "@/server/http";
 import { enqueue, queues } from "@/server/jobs/queue";
 import { selectionLabels } from "@/schemas/project";
 import { snapshotRow, type SnapshotRow } from "@/schemas/selection";
-import { bucket, s3 } from "@/server/storage/s3";
+import { newStorageKey, objectTarget } from "@/server/storage/targets";
 import { lockProject, ownedProject, planCleanup } from "./projects";
 
 const schema = z.object({
@@ -165,11 +166,18 @@ export async function requestArchive(
   await selectedSubmission(projectId, submissionId);
   return db.$transaction(async (tx) => {
     await lockProject(tx, projectId);
+    const id = randomUUID();
     const job = await tx.exportJob.create({
       data: {
+        id,
         projectId,
         submissionId,
         type,
+        storageKey: await newStorageKey(
+          tx,
+          ownerId,
+          `projects/${projectId}/exports/${id}.zip`,
+        ),
         expiresAt: new Date(Date.now() + 24 * 60 * 60_000),
       },
     });
@@ -180,14 +188,16 @@ export async function requestArchive(
 export async function runArchive(id: string, finalAttempt: boolean) {
   const job = await db.exportJob.findUnique({ where: { id } });
   if (!job || job.status !== "QUEUED") return;
-  const storageKey = `projects/${job.projectId}/exports/${id}.zip`;
+  const storageKey =
+    job.storageKey || `projects/${job.projectId}/exports/${id}.zip`;
+  const destination = await objectTarget(storageKey);
   const archive = new ZipArchive({ store: true });
   const stream = new PassThrough();
   const writer = new Upload({
-    client: s3,
+    client: destination.client,
     params: {
-      Bucket: bucket,
-      Key: storageKey,
+      Bucket: destination.bucket,
+      Key: destination.key,
       Body: stream,
       ContentType: "application/zip",
       ContentDisposition: attachment("选片导出.zip"),
@@ -256,8 +266,9 @@ export async function runArchive(id: string, finalAttempt: boolean) {
           missing.push(row.filename);
           continue;
         }
-        const result = await s3.send(
-          new GetObjectCommand({ Bucket: bucket, Key: key }),
+        const source = await objectTarget(key);
+        const result = await source.client.send(
+          new GetObjectCommand({ Bucket: source.bucket, Key: source.key }),
         );
         if (!(result.Body instanceof Readable))
           throw new Error("无法读取归档文件");

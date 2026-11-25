@@ -18,8 +18,8 @@ test("一千张照片的分页、虚拟滚动、搜索及标记", async ({
   if (!baseURL) throw new Error("缺少测试地址");
   loadEnvFile(process.env.PROOFING_FIXTURE_ENV || ".env");
   const { db } = await import("../../src/server/db");
-  const { bucket, s3, removeObjects } =
-    await import("../../src/server/storage/s3");
+  const { bucket, s3 } = await import("../../src/server/storage/s3");
+  const { removeObjects } = await import("../../src/server/storage/objects");
   const password =
     process.env.PLAYWRIGHT_ADMIN_PASSWORD ||
     readFileSync(".local/admin-password", "utf8").trim();

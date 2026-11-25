@@ -145,7 +145,8 @@ export function Tasks({ projectId }: { projectId?: string }) {
       ) : !items.length ? (
         <div className="empty">
           <strong>暂无修图任务</strong>
-          <p>在客户提交结果中生成精修任务。</p>
+          <p>客户确认提交后，已选精修照片会自动出现在这里。</p>
+          <p>旧提交可在对应项目的「客户选片」里补建修图任务。</p>
         </div>
       ) : (
         <Table>

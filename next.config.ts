@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import { ossCustomEndpoints } from "./src/lib/storage-endpoints";
 
 const nextConfig: NextConfig = {
   agentRules: false,
@@ -22,14 +23,20 @@ const nextConfig: NextConfig = {
             : []),
         ].join(" ")
       : "https://*.amazonaws.com https://*.amazonaws.com.cn";
+    const cloudHosts = [
+      "https://*.aliyuncs.com",
+      "https://*.qiniucs.com",
+      "https://*.myqcloud.com",
+      ...ossCustomEndpoints(),
+    ].join(" ");
     const csp = [
       "default-src 'self'",
       "base-uri 'self'",
       "object-src 'none'",
       "frame-ancestors 'none'",
       "form-action 'self'",
-      `img-src 'self' data: blob: ${storageHosts}`,
-      `connect-src 'self' ${storageHosts}${process.env.NODE_ENV === "development" ? " ws: wss:" : ""}`,
+      `img-src 'self' data: blob: ${storageHosts} ${cloudHosts}`,
+      `connect-src 'self' ${storageHosts} ${cloudHosts}${process.env.NODE_ENV === "development" ? " ws: wss:" : ""}`,
       "style-src 'self' 'unsafe-inline'",
       `script-src 'self' 'unsafe-inline'${process.env.NODE_ENV === "development" ? " 'unsafe-eval'" : ""}`,
       "worker-src 'self' blob:",

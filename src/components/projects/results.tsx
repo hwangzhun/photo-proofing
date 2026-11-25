@@ -203,7 +203,7 @@ export function Results({ projectId }: { projectId: string }) {
     );
   const shown = items[viewer ?? -1];
   return (
-    <section className="grid gap-3">
+    <section className="grid grid-cols-1 gap-3">
       <div className="surface flex flex-wrap items-center gap-2 p-3">
         <Select
           value={value}
@@ -212,7 +212,10 @@ export function Results({ projectId }: { projectId: string }) {
             setPage(1);
           }}
         >
-          <SelectTrigger aria-label="选片版本">
+          <SelectTrigger
+            aria-label="选片版本"
+            className="max-w-full *:data-[slot=select-value]:truncate *:data-[slot=select-value]:block"
+          >
             <SelectValue />
           </SelectTrigger>
           <SelectContent>

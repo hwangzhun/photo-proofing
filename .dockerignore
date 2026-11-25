@@ -1,0 +1,12 @@
+.git
+.env*
+.local
+backup
+node_modules
+.next
+test-results
+playwright-report
+coverage
+**/__pycache__
+*.tsbuildinfo
+docker/storage-identity.json

@@ -1,18 +1,32 @@
 import { test, expect } from "@playwright/test";
 import { randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import sharp from "sharp";
+import ExcelJS from "exceljs";
 
-const password = process.env.PLAYWRIGHT_ADMIN_PASSWORD || (() => {
-  try { return readFileSync(".local/admin-password", "utf8").trim(); } catch { return ""; }
-})();
-const email = process.env.PLAYWRIGHT_ADMIN_EMAIL || "admin@photo-proofing.local";
+const password =
+  process.env.PLAYWRIGHT_ADMIN_PASSWORD ||
+  (() => {
+    try {
+      return readFileSync(".local/admin-password", "utf8").trim();
+    } catch {
+      return "";
+    }
+  })();
+const email =
+  process.env.PLAYWRIGHT_ADMIN_EMAIL || "admin@photo-proofing.local";
 
-test("管理员上传照片，客户标记、保存、提交和重新开放", async ({ page, browser, baseURL }, testInfo) => {
-  if (!baseURL || !password) throw new Error("需要独立测试环境的 URL 及管理员密码");
+test("管理员上传照片，客户标记、保存、提交和重新开放", async ({
+  page,
+  browser,
+  baseURL,
+}, testInfo) => {
+  if (!baseURL || !password)
+    throw new Error("需要独立测试环境的 URL 及管理员密码");
   const origin = { origin: baseURL };
   const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
+  page.on("pageerror", (error) => errors.push(error.message));
   await page.goto("/login");
   await page.getByLabel("邮箱").fill(email);
   await page.getByLabel("密码", { exact: true }).fill(password);
@@ -25,24 +39,64 @@ test("管理员上传照片，客户标记、保存、提交和重新开放", as
   await page.getByLabel("精修数量").fill("1");
   await page.getByRole("button", { name: "创建项目", exact: true }).click();
   await page.waitForURL(/projects\/[0-9a-f-]+$/);
-  const projectId = page.url().split("/").at(-1);
+  const projectId = page.url().split("/").at(-1)!;
   const projectApi = `/api/projects/${projectId}`;
-  const customer = await browser.newContext({ baseURL, viewport: testInfo.project.use.viewport, isMobile: testInfo.project.name === "mobile", hasTouch: testInfo.project.name === "mobile" });
+  const customer = await browser.newContext({
+    baseURL,
+    viewport: testInfo.project.use.viewport,
+    isMobile: testInfo.project.name === "mobile",
+    hasTouch: testInfo.project.name === "mobile",
+  });
   try {
     await page.getByRole("tab", { name: "照片管理" }).click();
     await page.getByRole("button", { name: "上传照片" }).click();
-    const jpeg = await sharp({ create: { width: 1800, height: 1200, channels: 3, background: "#706264" } }).jpeg().toBuffer();
-    await page.locator(".uppy-Dashboard-input:not([webkitdirectory])").setInputFiles(
-      ["样片-001.jpg", "样片-002.jpg"].map(name => ({ name, mimeType: "image/jpeg", buffer: jpeg })),
-    );
+    const jpeg = await sharp({
+      create: { width: 1800, height: 1200, channels: 3, background: "#706264" },
+    })
+      .jpeg()
+      .toBuffer();
+    await page
+      .locator(".uppy-Dashboard-input:not([webkitdirectory])")
+      .setInputFiles(
+        ["样片-001.jpg", "样片-002.jpg"].map((name) => ({
+          name,
+          mimeType: "image/jpeg",
+          buffer: jpeg,
+        })),
+      );
+    let confirmationInterrupted = false;
+    await page.route("**/api/uploads", async (route) => {
+      if (
+        !confirmationInterrupted &&
+        route.request().postDataJSON()?.action === "complete"
+      ) {
+        confirmationInterrupted = true;
+        await route.abort();
+      } else {
+        await route.continue();
+      }
+    });
     await page.locator(".uppy-StatusBar-actionBtn--upload").click();
-    await expect(page.locator(".uppy-StatusBar.is-complete")).toBeVisible({ timeout: 25000 });
+    await expect(page.locator(".uppy-StatusBar.is-complete")).toBeVisible({
+      timeout: 25000,
+    });
+    await page.getByRole("button", { name: "重试上传确认" }).click();
+    await expect(
+      page.getByRole("button", { name: "重试上传确认" }),
+    ).toHaveCount(0);
+    await page.unroute("**/api/uploads");
     await page.keyboard.press("Escape");
-    await expect(page.getByRole("button", { name: "查看 样片-001.jpg" })).toBeEnabled({ timeout: 30000 });
-    const { items } = await (await page.request.get(projectApi + "/photos")).json();
+    await expect(
+      page.getByRole("button", { name: "查看 样片-001.jpg" }),
+    ).toBeEnabled({ timeout: 30000 });
+    const { items } = await (
+      await page.request.get(projectApi + "/photos")
+    ).json();
     expect(items).toHaveLength(2);
     expect(items[0].width).toBe(480);
-    const preview = await page.request.get(projectApi + "/photos?photo=" + items[0].id + "&v=HD");
+    const preview = await page.request.get(
+      projectApi + "/photos?photo=" + items[0].id + "&v=HD",
+    );
     expect((await sharp(await preview.body()).metadata()).width).toBe(1800);
 
     await page.getByRole("tab", { name: "项目概览" }).click();
@@ -53,51 +107,301 @@ test("管理员上传照片，客户标记、保存、提交和重新开放", as
     await expect(link).toBeVisible();
     const url = (await link.getAttribute("href"))!;
     const galleryApi = "/api" + new URL(url).pathname;
-    expect((await customer.request.get(galleryApi + "/photos")).status()).toBe(401);
+    expect((await customer.request.get(galleryApi + "/photos")).status()).toBe(
+      401,
+    );
     const gallery = await customer.newPage();
-    gallery.on("pageerror", error => errors.push(error.message));
+    gallery.on("pageerror", (error) => errors.push(error.message));
     await gallery.goto(url);
     await gallery.getByLabel("相册访问密码").fill("wrong");
     await gallery.getByRole("button", { name: "开始选片" }).click();
     await expect(gallery.getByText("访问密码不正确")).toBeVisible();
     await gallery.getByLabel("相册访问密码").fill("proofing-pass");
     await gallery.getByRole("button", { name: "开始选片" }).click();
-    const saved = () => expect(gallery.getByText("已保存", { exact: true })).toBeVisible();
+    const saved = () =>
+      expect(gallery.getByText("已保存", { exact: true })).toBeVisible();
     await gallery.getByRole("button", { name: "精修 样片-001.jpg" }).click();
     await saved();
-    await expect(gallery.getByRole("button", { name: "精修 样片-001.jpg" })).toHaveAttribute("aria-pressed", "true");
+    await expect(
+      gallery.getByRole("button", { name: "精修 样片-001.jpg" }),
+    ).toHaveAttribute("aria-pressed", "true");
     await gallery.getByRole("button", { name: "精修 样片-002.jpg" }).click();
     await expect(gallery.getByText("最多可以选择 1 张精修照片")).toBeVisible();
-    await gallery.getByRole("button", { name: "收藏 样片-001.jpg" }).click(); await saved();
-    await gallery.getByRole("button", { name: "收藏 样片-001.jpg" }).click(); await saved();
-    await gallery.getByRole("button", { name: "待定 样片-001.jpg" }).click(); await saved();
-    await expect(gallery.getByRole("button", { name: "精修 样片-001.jpg" })).toHaveAttribute("aria-pressed", "false");
-    await gallery.getByRole("button", { name: "排除 样片-001.jpg" }).click(); await saved();
-    await expect(gallery.getByRole("button", { name: "待定 样片-001.jpg" })).toHaveAttribute("aria-pressed", "false");
+    await gallery.getByRole("button", { name: "精修 样片-001.jpg" }).click();
+    await saved();
+    await expect(
+      gallery.getByRole("button", { name: "精修 样片-001.jpg" }),
+    ).toHaveAttribute("aria-pressed", "false");
+    await gallery.getByRole("button", { name: "精修 样片-001.jpg" }).click();
+    await saved();
+    await gallery.getByRole("button", { name: "收藏 样片-001.jpg" }).click();
+    await saved();
+    await gallery.getByRole("button", { name: "收藏 样片-001.jpg" }).click();
+    await saved();
+    await gallery.getByRole("button", { name: "待定 样片-001.jpg" }).click();
+    await saved();
+    await expect(
+      gallery.getByRole("button", { name: "精修 样片-001.jpg" }),
+    ).toHaveAttribute("aria-pressed", "false");
+    await gallery.getByRole("button", { name: "排除 样片-001.jpg" }).click();
+    await saved();
+    await expect(
+      gallery.getByRole("button", { name: "待定 样片-001.jpg" }),
+    ).toHaveAttribute("aria-pressed", "false");
     await gallery.getByRole("button", { name: "备注 样片-001.jpg" }).click();
-    await gallery.getByRole("textbox", { name: "照片备注" }).fill("保留自然肤色");
-    await gallery.getByRole("button", { name: "保存备注" }).click(); await saved();
+    await gallery
+      .getByRole("textbox", { name: "照片备注" })
+      .fill("保留自然肤色");
+    await gallery.getByRole("button", { name: "保存备注" }).click();
+    await saved();
     await gallery.reload();
-    await expect(gallery.getByRole("button", { name: "备注 样片-001.jpg" })).toHaveAttribute("aria-pressed", "true");
+    await expect(
+      gallery.getByRole("button", { name: "备注 样片-001.jpg" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await gallery.getByRole("button", { name: "备注 样片-001.jpg" }).click();
+    await expect(
+      gallery.getByRole("textbox", { name: "照片备注" }),
+    ).toHaveValue("保留自然肤色");
+    await gallery.getByRole("button", { name: "删除备注" }).click();
+    await saved();
+    await expect(
+      gallery.getByRole("button", { name: "备注 样片-001.jpg" }),
+    ).toHaveAttribute("aria-pressed", "false");
+    await gallery.getByRole("button", { name: "备注 样片-001.jpg" }).click();
+    await gallery
+      .getByRole("textbox", { name: "照片备注" })
+      .fill("保留自然肤色，调亮阴影");
+    await gallery.getByRole("button", { name: "保存备注" }).click();
+    await saved();
+    await gallery.getByRole("button", { name: "备注 样片-001.jpg" }).click();
+    await gallery
+      .getByRole("textbox", { name: "照片备注" })
+      .fill("保留自然肤色");
+    await gallery.route("**/selections/batch", (route) => route.abort());
+    await gallery.getByRole("button", { name: "保存备注" }).click();
+    await expect(
+      gallery.getByRole("button", { name: "重试保存" }),
+    ).toBeVisible();
+    await gallery.unroute("**/selections/batch");
+    await gallery.getByRole("button", { name: "重试保存" }).click();
+    await saved();
     await gallery.getByRole("button", { name: "批量标记" }).click();
-    await gallery.getByRole("checkbox", { name: "批量勾选 样片-001.jpg" }).check();
+    await gallery
+      .getByRole("checkbox", { name: "批量勾选 样片-001.jpg" })
+      .check();
     await gallery.getByRole("button", { name: "精修", exact: true }).click();
     await saved();
-    const forbidden = await customer.request.get(galleryApi + "/photos?photo=" + items[0].id + "&v=ORIGINAL", { maxRedirects: 0 });
+    const forbidden = await customer.request.get(
+      galleryApi + "/photos?photo=" + items[0].id + "&v=ORIGINAL",
+      { maxRedirects: 0 },
+    );
     expect(forbidden.status()).toBe(400);
     const state = await (await customer.request.get(galleryApi)).json();
-    const stale = await customer.request.post(galleryApi + "/selections", { headers: origin, data: { revision: state.revision - 1, changes: [{ photoId: items[0].id, note: "旧版本" }] } });
+    const secondDevice = await browser.newContext({ baseURL });
+    try {
+      const unlocked = await secondDevice.request.post(
+        galleryApi + "/session",
+        { headers: origin, data: { password: "proofing-pass" } },
+      );
+      expect(unlocked.ok()).toBeTruthy();
+      const restored = await (
+        await secondDevice.request.get(galleryApi + "/photos?filter=selected")
+      ).json();
+      expect(restored.items).toHaveLength(1);
+      expect(restored.items[0].selection.note).toBe("保留自然肤色");
+    } finally {
+      await secondDevice.close();
+    }
+    const stale = await customer.request.post(galleryApi + "/selections", {
+      headers: origin,
+      data: {
+        revision: state.revision - 1,
+        changes: [{ photoId: items[0].id, note: "旧版本" }],
+      },
+    });
     expect(stale.status()).toBe(409);
     await gallery.getByRole("button", { name: "提交选片" }).click();
     await gallery.getByRole("button", { name: "确认提交" }).click();
-    await expect(gallery.getByRole("button", { name: "已提交", exact: true })).toBeDisabled();
-    const locked = await customer.request.post(galleryApi + "/selections", { headers: origin, data: { revision: state.revision + 1, changes: [{ photoId: items[0].id, note: "应被锁定" }] } });
+    await expect(
+      gallery.getByRole("button", { name: "已提交", exact: true }),
+    ).toBeDisabled();
+    const locked = await customer.request.post(galleryApi + "/selections", {
+      headers: origin,
+      data: {
+        revision: state.revision + 1,
+        changes: [{ photoId: items[0].id, note: "应被锁定" }],
+      },
+    });
     expect(locked.status()).toBe(409);
-    const shareList = await (await page.request.get(projectApi + "/share")).json();
-    const reopen = await page.request.post(projectApi + "/share", { headers: origin, data: { action: "reopen", id: shareList[0].id } });
+    const resultResponse = await page.request.get(projectApi + "/results");
+    expect(resultResponse.ok()).toBeTruthy();
+    const { submissions } = await resultResponse.json();
+    expect(submissions).toHaveLength(1);
+    await page.getByRole("tab", { name: "客户选片" }).click();
+    await expect(page.getByText("保留自然肤色", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "照片网格" }).click();
+    await page.getByRole("button", { name: "查看 样片-001.jpg" }).click();
+    await expect(
+      page.getByText("样片-001.jpg · 保留自然肤色", { exact: true }),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+    const identity = { projectId, submissionId: submissions[0].id as string };
+    const exportUrl = "/api/exports?" + new URLSearchParams(identity);
+    expect(
+      await (await page.request.get(exportUrl + "&format=txt")).text(),
+    ).toBe("样片-001.jpg\n");
+    expect(
+      await (await page.request.get(exportUrl + "&format=csv")).text(),
+    ).toContain("样片-001.jpg");
+    const xlsx = await page.request.get(exportUrl + "&format=xlsx");
+    expect(xlsx.ok()).toBeTruthy();
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(
+      (await xlsx.body()) as unknown as Parameters<
+        typeof workbook.xlsx.load
+      >[0],
+    );
+    expect(workbook.getWorksheet("选片结果")?.getRow(2).values).toEqual(
+      expect.arrayContaining(["样片-001.jpg", "测试客户", "保留自然肤色"]),
+    );
+    const archive = await page.request.post("/api/exports", {
+      headers: origin,
+      data: { ...identity, type: "PACKAGE" },
+    });
+    expect(archive.ok()).toBeTruthy();
+    const jobPath = "/api/jobs/" + (await archive.json()).id;
+    await expect
+      .poll(
+        async () => (await (await page.request.get(jobPath)).json()).status,
+        { timeout: 30000 },
+      )
+      .toBe("READY");
+    const zip = await page.request.get(jobPath + "?download=1");
+    expect(zip.ok()).toBeTruthy();
+    const zipPath = testInfo.outputPath("retouch.zip");
+    writeFileSync(zipPath, await zip.body());
+    const python = process.platform === "win32" ? "python" : "python3";
+    const entries = JSON.parse(
+      execFileSync(
+        python,
+        [
+          "-c",
+          "import json, sys, zipfile; print(json.dumps(zipfile.ZipFile(sys.argv[1]).namelist()))",
+          zipPath,
+        ],
+        { encoding: "utf8" },
+      ),
+    );
+    expect(entries).toEqual(
+      expect.arrayContaining(
+        [
+          "selected-files.txt",
+          "retouch-notes.xlsx",
+          "selection-data.json",
+          "selected-photos/样片-001.jpg",
+        ].map((name) => projectName + "/" + name),
+      ),
+    );
+    expect((await customer.request.get(jobPath + "?download=1")).status()).toBe(
+      401,
+    );
+    expect(
+      (
+        await page.request.post(projectApi + "/retouch", {
+          headers: origin,
+          data: { submissionId: identity.submissionId },
+        })
+      ).ok(),
+    ).toBeTruthy();
+    const tasks = await (
+      await page.request.get(projectApi + "/retouch")
+    ).json();
+    expect(tasks.items[0].note).toBe("保留自然肤色");
+    const task = tasks.items[0].id;
+    expect(
+      (
+        await page.request.patch(projectApi + "/retouch", {
+          headers: origin,
+          data: {
+            ids: [task],
+            status: "IN_PROGRESS",
+            internalNote: "摄影师私有备忘",
+          },
+        })
+      ).ok(),
+    ).toBeTruthy();
+    expect(
+      (
+        await page.request.patch(projectApi + "/retouch", {
+          headers: origin,
+          data: { ids: [task], status: "DONE" },
+        })
+      ).ok(),
+    ).toBeTruthy();
+    expect(
+      (
+        await (
+          await page.request.get(projectApi + "/retouch?status=DONE")
+        ).json()
+      ).items[0].internalNote,
+    ).toBe("摄影师私有备忘");
+    expect(
+      await (await customer.request.get(galleryApi + "/photos")).text(),
+    ).not.toContain("摄影师私有备忘");
+    const shareList = await (
+      await page.request.get(projectApi + "/share")
+    ).json();
+    const reopen = await page.request.post(projectApi + "/share", {
+      headers: origin,
+      data: { action: "reopen", id: shareList[0].id },
+    });
     expect(reopen.ok()).toBeTruthy();
     await gallery.reload();
-    await expect(gallery.getByRole("button", { name: "提交选片" })).toBeEnabled();
+    await expect(
+      gallery.getByRole("button", { name: "提交选片" }),
+    ).toBeEnabled();
+    const selectionPath = galleryApi + "/selections";
+    const reopened = await (await customer.request.get(galleryApi)).json();
+    const cleared = await customer.request.post(selectionPath, {
+      headers: origin,
+      data: {
+        revision: reopened.revision,
+        changes: [{ photoId: items[0].id, status: "UNDECIDED" }],
+      },
+    });
+    expect(cleared.ok()).toBeTruthy();
+    const beforeRace = await cleared.json();
+    expect(beforeRace.counts.selected).toBe(0);
+    expect(
+      await (await page.request.get(exportUrl + "&format=txt")).text(),
+    ).toBe("样片-001.jpg\n");
+    const attempts = await Promise.all(
+      items.map(({ id }: { id: string }) =>
+        customer.request.post(selectionPath, {
+          headers: origin,
+          data: {
+            revision: beforeRace.revision,
+            changes: [{ photoId: id, status: "SELECTED" }],
+          },
+        }),
+      ),
+    );
+    expect(attempts.map((response) => response.status()).sort()).toEqual([
+      200, 409,
+    ]);
+    const afterRace = await (await customer.request.get(galleryApi)).json();
+    expect(afterRace.counts.selected).toBe(1);
+    expect(
+      (
+        await page.request.post(projectApi + "/share", {
+          headers: origin,
+          data: { action: "revoke", id: shareList[0].id },
+        })
+      ).ok(),
+    ).toBeTruthy();
+    expect((await customer.request.get(galleryApi + "/photos")).status()).toBe(
+      404,
+    );
     expect(errors).toEqual([]);
   } finally {
     await customer.close();

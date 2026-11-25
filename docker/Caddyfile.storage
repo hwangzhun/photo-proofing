@@ -1,0 +1,8 @@
+{$CADDY_SITE:localhost} {
+    encode zstd gzip
+    reverse_proxy web:3000
+}
+
+{$S3_CADDY_SITE:http://localhost:8333} {
+    reverse_proxy object-storage:8333
+}

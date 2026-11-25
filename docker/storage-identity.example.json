@@ -1,0 +1,14 @@
+{
+  "identities": [
+    {
+      "name": "photo-proofing",
+      "credentials": [
+        {
+          "accessKey": "replace-with-storage-access-key",
+          "secretKey": "replace-with-storage-secret-key"
+        }
+      ],
+      "actions": ["Admin", "Read", "Write", "List", "Tagging"]
+    }
+  ]
+}

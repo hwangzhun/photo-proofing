@@ -1,0 +1,45 @@
+services:
+  object-storage:
+    image: chrislusf/seaweedfs:4.24
+    command:
+      - mini
+      - -dir=/data
+      - -bucket=${S3_BUCKET:-photo-proofing}
+      - -s3.config=/etc/weed/identity.json
+      - -s3.allowedOrigins=${APP_URL}
+      - -s3.allowDeleteBucketNotEmpty=false
+      - -s3.iam=false
+      - -webdav=false
+      - -admin.ui=false
+      - -master.telemetry=false
+    volumes:
+      - object-storage:/data
+      - ${S3_IDENTITY_FILE:-./docker/storage-identity.json}:/etc/weed/identity.json:ro
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "wget -S -O /dev/null http://127.0.0.1:8333/ 2>&1 | grep -q '403 Forbidden'",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+    mem_limit: 768m
+  web:
+    depends_on:
+      object-storage:
+        condition: service_healthy
+  worker:
+    depends_on:
+      object-storage:
+        condition: service_healthy
+  caddy:
+    environment:
+      S3_CADDY_SITE: ${S3_CADDY_SITE:-http://localhost:8333}
+    ports:
+      - "${S3_BIND:-127.0.0.1:8333}:8333"
+    volumes:
+      - ./docker/Caddyfile.storage:/etc/caddy/Caddyfile:ro
+volumes:
+  object-storage:

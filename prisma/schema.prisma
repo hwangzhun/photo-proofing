@@ -1,0 +1,365 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum ProjectStatus {
+  DRAFT
+  WAITING
+  SELECTING
+  SUBMITTED
+  RETOUCHING
+  COMPLETED
+  ARCHIVED
+}
+
+enum PhotoProcessing {
+  UPLOADING
+  QUEUED
+  READY
+  FAILED
+}
+
+enum VariantType {
+  THUMB
+  PREVIEW
+  HD
+  WATERMARK_THUMB
+  WATERMARK_PREVIEW
+  WATERMARK_HD
+}
+
+enum SelectionStatus {
+  UNDECIDED
+  SELECTED
+  MAYBE
+  REJECTED
+}
+
+enum SessionStatus {
+  OPEN
+  SUBMITTED
+}
+
+enum RetouchStatus {
+  PENDING
+  IN_PROGRESS
+  DONE
+}
+
+enum ExportStatus {
+  QUEUED
+  READY
+  FAILED
+}
+
+enum ExportType {
+  ORIGINALS
+  PREVIEWS
+  SHEET
+  PACKAGE
+}
+
+model User {
+  id            String             @id
+  name          String
+  email         String             @unique
+  emailVerified Boolean            @default(false)
+  image         String?
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+  sessions      Session[]
+  accounts      Account[]
+  projects      Project[]
+  workspace     WorkspaceSettings?
+}
+
+model Session {
+  id        String   @id
+  expiresAt DateTime
+  token     String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  ipAddress String?
+  userAgent String?
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Account {
+  id                    String    @id
+  accountId             String
+  providerId            String
+  userId                String
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@unique([providerId, accountId])
+  @@index([userId])
+}
+
+model Verification {
+  id         String   @id
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([identifier])
+}
+
+model RateLimit {
+  id          String @id
+  key         String @unique
+  count       Int
+  lastRequest BigInt
+}
+
+model WorkspaceSettings {
+  id               String   @id @default(uuid())
+  ownerId          String   @unique
+  owner            User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  studioName       String   @default("明暗摄影工作室")
+  logo             String?
+  defaultWatermark Json?
+  timezone         String   @default("Asia/Shanghai")
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+}
+
+model Project {
+  id                  String                @id @default(uuid())
+  ownerId             String
+  owner               User                  @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  name                String
+  clientName          String
+  description         String                @default("")
+  shootDate           DateTime?
+  coverPhotoId        String?
+  coverPhoto          Photo?                @relation("Cover", fields: [coverPhotoId], references: [id], onDelete: SetNull)
+  status              ProjectStatus         @default(DRAFT)
+  selectionLimit      Int                   @default(20)
+  requireExactCount   Boolean               @default(false)
+  allowExtraSelection Boolean               @default(false)
+  extraSelectionPrice Int                   @default(0)
+  selectionDeadline   DateTime?
+  settings            Json                  @default("{}")
+  createdAt           DateTime              @default(now())
+  updatedAt           DateTime              @updatedAt
+  groups              AlbumGroup[]
+  photos              Photo[]               @relation("ProjectPhotos")
+  shares              ShareLink[]
+  sessions            SelectionSession[]
+  submissions         SelectionSubmission[]
+  tasks               RetouchTask[]
+  exports             ExportJob[]
+
+  @@index([ownerId, updatedAt])
+  @@index([ownerId, status])
+}
+
+model AlbumGroup {
+  id        String   @id @default(uuid())
+  projectId String
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  name      String
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  photos    Photo[]
+
+  @@unique([projectId, name])
+}
+
+model Photo {
+  id               String           @id @default(uuid())
+  projectId        String
+  project          Project          @relation("ProjectPhotos", fields: [projectId], references: [id], onDelete: Cascade)
+  covers           Project[]        @relation("Cover")
+  groupId          String?
+  group            AlbumGroup?      @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  originalFilename String
+  filenameStem     String
+  extension        String
+  contentType      String
+  storageKey       String           @unique
+  uploadId         String?
+  processingStatus PhotoProcessing  @default(UPLOADING)
+  processingError  String?
+  width            Int?
+  height           Int?
+  fileSize         Int
+  capturedAt       DateTime?
+  isRecommended    Boolean          @default(false)
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+  variants         PhotoVariant[]
+  selections       PhotoSelection[]
+  tasks            RetouchTask[]
+
+  @@index([projectId, originalFilename, id])
+  @@index([projectId, capturedAt, id])
+  @@index([projectId, createdAt, id])
+  @@index([projectId, processingStatus])
+  @@index([groupId])
+}
+
+model PhotoVariant {
+  id         String      @id @default(uuid())
+  photoId    String
+  photo      Photo       @relation(fields: [photoId], references: [id], onDelete: Cascade)
+  type       VariantType
+  storageKey String      @unique
+  width      Int
+  height     Int
+  fileSize   Int
+  createdAt  DateTime    @default(now())
+
+  @@unique([photoId, type])
+}
+
+model ShareLink {
+  id             String            @id @default(uuid())
+  projectId      String
+  project        Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  tokenHash      String            @unique
+  encryptedToken String
+  passwordHash   String?
+  expiresAt      DateTime?
+  revokedAt      DateTime?
+  permissions    Json              @default("{}")
+  createdAt      DateTime          @default(now())
+  selection      SelectionSession?
+
+  @@index([projectId, createdAt])
+}
+
+model SelectionSession {
+  id          String                @id @default(uuid())
+  projectId   String
+  project     Project               @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  shareLinkId String                @unique
+  shareLink   ShareLink             @relation(fields: [shareLinkId], references: [id], onDelete: Cascade)
+  clientName  String
+  status      SessionStatus         @default(OPEN)
+  revision    Int                   @default(0)
+  submittedAt DateTime?
+  createdAt   DateTime              @default(now())
+  updatedAt   DateTime              @updatedAt
+  photos      PhotoSelection[]
+  submissions SelectionSubmission[]
+
+  @@index([projectId, updatedAt])
+}
+
+model PhotoSelection {
+  id                 String           @id @default(uuid())
+  selectionSessionId String
+  selectionSession   SelectionSession @relation(fields: [selectionSessionId], references: [id], onDelete: Cascade)
+  photoId            String
+  photo              Photo            @relation(fields: [photoId], references: [id], onDelete: Cascade)
+  status             SelectionStatus  @default(UNDECIDED)
+  isFavorite         Boolean          @default(false)
+  note               String           @default("")
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+
+  @@unique([selectionSessionId, photoId])
+  @@index([selectionSessionId, status])
+  @@index([photoId])
+}
+
+model SelectionSubmission {
+  id                 String           @id @default(uuid())
+  projectId          String
+  project            Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  selectionSessionId String
+  selectionSession   SelectionSession @relation(fields: [selectionSessionId], references: [id], onDelete: Cascade)
+  version            Int
+  snapshot           Json
+  submittedAt        DateTime         @default(now())
+  tasks              RetouchTask[]
+  exports            ExportJob[]
+
+  @@unique([selectionSessionId, version])
+  @@index([projectId, submittedAt])
+}
+
+model RetouchTask {
+  id                    String              @id @default(uuid())
+  projectId             String
+  project               Project             @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  photoId               String
+  photo                 Photo               @relation(fields: [photoId], references: [id], onDelete: Cascade)
+  selectionSubmissionId String
+  submission            SelectionSubmission @relation(fields: [selectionSubmissionId], references: [id], onDelete: Cascade)
+  status                RetouchStatus       @default(PENDING)
+  internalNote          String              @default("")
+  completedAt           DateTime?
+  createdAt             DateTime            @default(now())
+  updatedAt             DateTime            @updatedAt
+
+  @@unique([selectionSubmissionId, photoId])
+  @@index([projectId, status])
+  @@index([photoId])
+}
+
+model ExportJob {
+  id           String              @id @default(uuid())
+  projectId    String
+  project      Project             @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  submissionId String
+  submission   SelectionSubmission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  type         ExportType
+  status       ExportStatus        @default(QUEUED)
+  storageKey   String?
+  error        String?
+  expiresAt    DateTime
+  createdAt    DateTime            @default(now())
+  updatedAt    DateTime            @updatedAt
+
+  @@index([projectId, createdAt])
+  @@index([expiresAt])
+}
+
+model ActivityLog {
+  id           String   @id @default(uuid())
+  actorId      String?
+  projectId    String
+  action       String
+  resourceType String
+  resourceId   String?
+  createdAt    DateTime @default(now())
+
+  @@index([projectId, createdAt])
+}
+
+model GalleryRateLimit {
+  key       String   @id
+  count     Int
+  expiresAt DateTime
+
+  @@index([expiresAt])
+}
+
+model StorageCleanup {
+  id        String   @id @default(uuid())
+  projectId String
+  keys      String[]
+  createdAt DateTime @default(now())
+}

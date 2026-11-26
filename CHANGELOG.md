@@ -1,11 +1,17 @@
 # 版本记录
 
-## 0.1.0（2026-11-26）
+## 0.1.1（待发布）
+
+- 前端、Go API、Worker 和迁移合并到单一镜像与应用容器；启动先迁移，任一服务退出会停止容器，支持优雅关闭及完整健康检查。
+- Compose 仅使用 `app` 应用服务，统一标签为 `hwangzhun/photo-proofing:0.1.1`。
+- 原 `web-0.1.0`、`backend-0.1.0` 已从 Docker Hub 删除并验证返回 404，旧 Git 版本记录保留。
+
+## 0.1.0（2026-11-26，已撤回）
 
 - 将现有 Next.js Web、Go API / Worker 和数据库迁移统一纳入版本管理。
 - 支持项目照片上传、客户选片、历史提交、结果导出、水印、存储配置及首次管理员初始化；已有验收边界见 PROGRESS.md。
 - 提供 Git 发布标签规则、带版本及提交信息的双镜像构建、Docker Hub 推送检查，以及按版本拉取的 Compose 部署方式。
-- 已发布到 Docker Hub 单仓库 `hwangzhun/photo-proofing`，标签为 `web-0.1.0` 和 `backend-0.1.0`，平台为 `linux/amd64`。
+- 曾发布到 Docker Hub 单仓库 `hwangzhun/photo-proofing`，标签为 `web-0.1.0` 和 `backend-0.1.0`；两个标签已按用户要求删除，不再作为部署版本。
 - Git 标签 `v0.1.0` 指向实际构建提交 `c1d9e5325e8cca64486ec71a297c816d766cac6c`；后续发布记录提交不改变版本标签。
 - Web 摘要：`sha256:3cba10af20f6bad621bb5c2ddd2864193bef094f59ac59f25a6e3726d66399c3`。
 - Backend 摘要：`sha256:b4d2e1de455547afbf8f235f0907cd3510efe4caff61856cb60047abb13b8e0d`。

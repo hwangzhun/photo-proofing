@@ -68,11 +68,7 @@ try {
   const imageVersion = snapshot ? `${version}-snapshot` : version;
   const imageRevision = dirty ? `${revision}-dirty` : revision;
   const images = [
-    { name: `${repository}:web-${imageVersion}`, dockerfile: "Dockerfile" },
-    {
-      name: `${repository}:backend-${imageVersion}`,
-      dockerfile: "backend/Dockerfile",
-    },
+    { name: `${repository}:${imageVersion}`, dockerfile: "Dockerfile" },
   ];
   if (action === "check") {
     console.log(

@@ -32,7 +32,7 @@ chmod 600 .env
 如果部署默认存储使用外部 S3，将 `COMPOSE_FILE` 改为 `docker-compose.yml`。先创建私有桶，给应用身份授予桶内的读取、上传、删除和分片操作权限。将服务端入口配置为 `S3_ENDPOINT`，将浏览器可解析的入口配置为 `S3_PUBLIC_ENDPOINT`，并根据站点入口配置 `CADDY_SITE`。两个存储端点必须指向同一桶。浏览器端 URL 会参与签名，反向代理须保留请求 Host。使用 Amazon S3 默认区域端点时可将这两个变量留空并指定 `S3_REGION`。
 
 ```sh
-docker compose build web api
+docker compose build app
 docker compose up -d
 docker compose ps -a
 ```
@@ -61,12 +61,12 @@ S3_FORCE_PATH_STYLE=true
 ```
 
 ```sh
-docker compose -f docker-compose.yml -f docker-compose.storage.yml build web api
+docker compose -f docker-compose.yml -f docker-compose.storage.yml build app
 docker compose -f docker-compose.yml -f docker-compose.storage.yml up -d
 docker compose -f docker-compose.yml -f docker-compose.storage.yml ps -a
 ```
 
-Compose 的 `migrate` 服务核对 Prisma 迁移账本、应用缺失的 SQL 并安装 River 迁移。迁移成功的状态为 `Exited (0)`。Caddy 经 `/api/health` 检查 Go API 和数据库，Worker 通过心跳检查数据库连接。
+应用镜像同时包含前端、Go API 和 Worker，Compose 只启动一个 `app` 应用容器。入口先核对 Prisma 迁移账本、应用缺失的 SQL 并安装 River 迁移，成功后启动三个服务进程。统一健康检查覆盖页面、API、数据库和 Worker 心跳；迁移失败或任一服务进程退出都会使容器退出。数据库、Caddy 和对象存储保留独立服务及数据卷。Docker Hub 拉取部署见 [发布说明](RELEASE.md)。
 
 ### 初始化管理员
 
@@ -78,7 +78,7 @@ node --input-type=module -e 'import { randomBytes, createHash } from "node:crypt
 
 将输出的 `SETUP_TOKEN_HASH=...` 写入 `.env`，原始安装码保存在部署者的密码管理器中，不写入代码、URL 或日志。启动服务后访问站点，登录页会跳转 `/setup`，输入安装码、管理员名称、邮箱和两次密码。新密码须为 15 至 128 个字符，支持粘贴和密码管理器。成功后回到登录页，不自动登录。
 
-已有管理员时，网页和命令行都不能再创建账号。数据库状态是关闭初始化入口的依据；保留安装码摘要或重启均不会重新开放。成功后移除 `.env` 中的 `SETUP_TOKEN_HASH`，执行 `docker compose up -d api` 重建 API 容器配置。未配置有效摘要时，页面提示部署者配置，禁止提交；后端或数据库故障时显示重试提示。
+已有管理员时，网页和命令行都不能再创建账号。数据库状态是关闭初始化入口的依据；保留安装码摘要或重启均不会重新开放。成功后移除 `.env` 中的 `SETUP_TOKEN_HASH`，执行 `docker compose up -d app` 重建应用容器配置。未配置有效摘要时，页面提示部署者配置，禁止提交；后端或数据库故障时显示重试提示。
 
 公网首次初始化与日常登录均须使用 HTTPS；HTTP 仅用于本机回环地址开发。安装码只防止首次账号被抢注，不能替代 HTTPS。初始化限制每 IP 每 15 分钟 5 次、全实例每 15 分钟 30 次；登录限制每 IP 每分钟 8 次、每邮箱每 15 分钟 10 次，超限按 `Retry-After` 等待，不永久锁定账号。
 
@@ -87,7 +87,7 @@ node --input-type=module -e 'import { randomBytes, createHash } from "node:crypt
 ```bash
 read -rsp '首次管理员密码 ' proofing_admin_password
 printf '\n'
-printf '%s' "$proofing_admin_password" | docker compose exec -T api proofing admin:create admin@example.com 摄影师
+printf '%s' "$proofing_admin_password" | docker compose exec -T app proofing admin:create admin@example.com 摄影师
 unset proofing_admin_password
 ```
 
@@ -157,7 +157,7 @@ MIGRATIONS_DIR=prisma/migrations /tmp/photo-proofing migrate
 
 在三个加载了同样环境变量的终端分别运行 `/tmp/photo-proofing api`、`/tmp/photo-proofing worker` 和 `pnpm dev`。本地 Next.js 使用 `GO_BACKEND_URL` 同源转发浏览器 API。按前文配置安装码摘要后可直接在网页初始化；备用命令将容器命令换成 `/tmp/photo-proofing admin:create admin@example.com 摄影师`。默认入口为 `http://localhost:3000`。
 
-Compose 的 API 不映射宿主机端口，`TRUSTED_PROXIES` 默认为内部 `caddy` DNS 名称。API 只在直连地址属于配置的 IP、CIDR 或内部 DNS 解析结果时接受单个 `X-Forwarded-For` 地址；Caddy 覆盖客户端提供的该请求头。DNS 查询失败时使用直连地址。不要把客户端控制的域名或整个公网网段加入可信列表。原生开发默认留空：Next.js 转发的请求统一按直连代理地址限流，伪造头不能绕过。需要按真实客户端区分时，通过同样覆盖请求头的 Caddy 入口，并明确配置其地址。旧 `TRUST_PROXY=true` 配置不再启用代理信任。
+Compose 的 `app` 不直接映射宿主机端口，`TRUSTED_PROXIES` 默认为内部 `caddy` DNS 名称。API 只在直连地址属于配置的 IP、CIDR 或内部 DNS 解析结果时接受单个 `X-Forwarded-For` 地址；Caddy 覆盖客户端提供的该请求头。DNS 查询失败时使用直连地址。不要把客户端控制的域名或整个公网网段加入可信列表。直接访问 Next.js 端口时，API 请求经容器内回环地址转发，默认按该地址统一限流；公网使用 Caddy 入口。原生开发默认留空，旧 `TRUST_PROXY=true` 配置不再启用代理信任。
 
 | 变量                                           | 用途                                                     |
 | ---------------------------------------------- | -------------------------------------------------------- |
@@ -166,7 +166,7 @@ Compose 的 API 不映射宿主机端口，`TRUSTED_PROXIES` 默认为内部 `ca
 | `SETUP_TOKEN_HASH`                             | 64 位十六进制 SHA-256 摘要，仅首次网页初始化需要；初始化后移除 |
 | `TRUSTED_PROXIES`                              | 逗号分隔的可信代理 IP、CIDR 或内部 DNS 名称；原生默认留空，Compose 默认 `caddy` |
 | `BETTER_AUTH_URL`、`APP_URL`                   | 浏览器访问的同一站点 Origin                              |
-| `GO_BACKEND_URL`                               | Next.js 读取 Go API 的内部地址，Compose 已设置             |
+| `GO_BACKEND_URL`                               | Next.js 读取 Go API 的地址，镜像固定为 `http://127.0.0.1:8080` |
 | `S3_ENDPOINT`、`S3_PUBLIC_ENDPOINT`            | 服务端连接地址和浏览器签名地址                           |
 | `S3_REGION`、`S3_BUCKET`                       | 默认 `us-east-1` 和 `photo-proofing`                     |
 | `S3_ACCESS_KEY_ID`、`S3_SECRET_ACCESS_KEY`     | 私有桶的访问凭证                                         |
@@ -194,7 +194,7 @@ Windows 可将 `python3` 改为 `python` 或 `py -3`。逗号分隔的 TXT 加 `
 ```sh
 mkdir -p backup
 chmod 700 backup
-docker compose stop caddy web api worker
+docker compose stop caddy app
 docker compose exec -T db sh -c 'pg_dump -Fc -U "$POSTGRES_USER" "$POSTGRES_DB"' > backup/postgres.dump
 ```
 
@@ -223,9 +223,9 @@ docker run --rm -i -v photo-proofing_object-storage:/volume caddy:2.10.2-alpine 
 
 先用隔离库和私有测试桶演练同一流程。保留基线 `241bf27` 对应的 Compose 文件、镜像及环境配置。两版使用相同的数据库卷、对象卷、桶和 `BETTER_AUTH_SECRET`。
 
-1. 构建新镜像 `docker compose build web api`。停止旧版 Caddy 和 Web 以暂停写入，保留旧 Worker。检查 `pgboss.job` 中 `photo-image`、`photo-watermark`、`photo-export` 和 `photo-cleanup` 的 `created`、`retry`、`active` 任务。待队列排空后停止旧 Worker，检查残留失败，完成一致性备份。
-2. 启动新版 `docker compose up -d`。确认 `migrate` 退出码为 0，API 和 Worker 健康。在恢复客户访问前，验证旧管理员重新登录、原分享链接及历史对象访问、上传、选片和 ZIP。管理员切换后需重新登录。
-3. 如果旧队列无法排空或迁移核验失败，恢复旧版。切换后的回滚先停止 Caddy 和 Go API。保留 Go Worker，等待 `river_job` 中 `image`、`watermark`、`export` 和 `cleanup` 队列的 `available`、`running`、`retryable`、`scheduled` 记录排空，并核对 `discarded` 任务。再停止新版 Worker，使用旧 Compose 和镜像恢复服务。保留应用数据、已有迁移账本及新增 River 表。
+1. 构建新镜像 `docker compose build app` 或按 RELEASE.md 拉取指定版本。旧版仍使用其原 Compose 配置：停止 Caddy 和 Web 以暂停写入，保留旧 Worker。检查 `pgboss.job` 中 `photo-image`、`photo-watermark`、`photo-export` 和 `photo-cleanup` 的 `created`、`retry`、`active` 任务。待队列排空后停止旧 Worker，检查残留失败，完成一致性备份。若升级自已撤回的 Go 拆分镜像，停写后检查 River 队列，排空后停止旧 `web`、`api`、`worker`，再用新配置移除旧容器；保留数据卷。
+2. 启动新版 `docker compose up -d`；拉取部署使用 `--no-build`，旧拆分容器停妥后加 `--remove-orphans`。确认 `app` 日志迁移成功且容器健康。在恢复客户访问前，验证旧管理员重新登录、原分享链接及历史对象访问、上传、选片和 ZIP。管理员切换后需重新登录。
+3. 如果旧队列无法排空或迁移核验失败，恢复旧版。合并版本回滚先停止 Caddy 暂停入口，等待 `river_job` 中 `image`、`watermark`、`export` 和 `cleanup` 队列排空，并核对 `discarded` 任务，再停止 `app`。使用旧 Compose 和镜像恢复服务；保留应用数据、已有迁移账本及新增 River 表。有不兼容迁移时按审核过的备份恢复方案处理，不能只回退镜像。
 
 队列检查示例，在对应版本的数据库中执行。
 
@@ -245,7 +245,7 @@ WHERE queue IN ('image','watermark','export','cleanup')
 | -------------------- | --------------------------------------------------------------------------------------------- |
 | 登录后返回登录页     | `BETTER_AUTH_URL`、`APP_URL` 和浏览器协议、域名、端口应一致，检查浏览器 Cookie 和数据库连通性 |
 | 上传或缩略图显示失败 | 检查浏览器能否连接 `S3_PUBLIC_ENDPOINT`，确认私有桶 CORS、代理 Host、HTTPS 及凭证             |
-| 长时间显示处理中     | 查看 `docker compose logs worker` 和服务健康状态，确认真实图片类型、像素上限及对象权限        |
+| 长时间显示处理中     | 查看 `docker compose logs app` 和服务健康状态，确认真实图片类型、像素上限及对象权限        |
 | 内置存储无法启动     | 检查身份文件路径和权限，确认身份配置中的凭证与应用相同                                        |
 | 旧的签名地址返回 403 | 刷新页面重新获取授权 URL。也需检查 Web 与存储主机时间是否同步                                 |
 | 七牛云提示无法确认匿名写入已关闭 | 旧版本只识别 401/403。七牛云 S3 可返回 400 和 XML 错误码 `NotSupportAnonymous`；更新后端以兼容该拒绝响应，空间仍需保持私有。 |

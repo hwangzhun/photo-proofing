@@ -6,8 +6,10 @@
 - 增加 RELEASE.md、CHANGELOG.md、Git 换行约定和构建上下文排除规则；Compose 支持按命名空间及版本拉取部署，原有本地构建仍可用。
 - 本次实际通过 `pnpm typecheck`、`pnpm lint`、`pnpm test`（10 项）、发布文件 Prettier 检查、`git diff --check`；内置及外部存储 Compose 均通过 `config --quiet`，确认版本参数映射至两张 `0.1.0` 镜像。正式检查拒绝未提交工作区，快照推送检查按预期拒绝。
 - 本机构建了 `linux/amd64` 的 `photo-proofing-web:0.1.0-snapshot` 和 `photo-proofing-backend:0.1.0-snapshot`。Web 隔离容器在无网络环境启动，`/login` 返回 HTTP 200，并核对响应 CSP 包含本地存储入口；该检查只验证页面及故障状态渲染，不代表数据库和完整业务端到端验收。本次未重新运行 Playwright 或 Go 集成测试。
-- 用户已授权将当前全部项目代码提交为版本基线，并指定 Docker Hub 单仓库 `photo-proofing`。已通过本机凭证管理器确认用户名为 `hwangzhun`；发布目标为 `hwangzhun/photo-proofing:web-0.1.0` 和 `hwangzhun/photo-proofing:backend-0.1.0`。Git 未配置远程，代码及标签仅在本地保存。实际推送结果在发布后追加记录。Web 存储 CSP 为构建时配置，本次使用默认本地存储入口 `http://localhost:8333`，自定义入口须按 RELEASE.md 构建。
+- 用户已授权将当前全部项目代码提交为版本基线，并指定 Docker Hub 单仓库 `photo-proofing`。已通过本机凭证管理器确认用户名为 `hwangzhun`；发布目标为 `hwangzhun/photo-proofing:web-0.1.0` 和 `hwangzhun/photo-proofing:backend-0.1.0`。Git 未配置远程，代码及标签仅在本地保存。Web 存储 CSP 为构建时配置，本次使用默认本地存储入口 `http://localhost:8333`，自定义入口须按 RELEASE.md 构建。
 - 提交基线前再次通过 TypeScript、ESLint、Vitest 10 项、Python 1 项及两种 Compose 配置检查；在与后端源码匹配的 Go 构建容器中通过 `go test ./...`、`go vet ./...`，未连接集成测试数据库。已核对待提交文件清单，未发现识别规则覆盖的私钥、AWS Access Key、GitHub Token 或 Docker Hub Token；私有环境配置和本机登录凭证未纳入提交。
+- 已将全部 89 个变更文件提交为 `c1d9e5325e8cca64486ec71a297c816d766cac6c`，创建带说明的标签 `v0.1.0`。从干净工作区重新构建正式镜像并核对 OCI 版本、提交和非 root 用户。正式 Web 镜像在无网络的独立容器中验证 `/login` 返回 200；Backend 验证可执行文件、迁移目录及动态库完整。本次未启动或变更生产服务，未重新运行完整业务端到端验收。
+- `release:push` 成功推送两个版本标签，随后通过 Docker Hub 远端 manifest 检查，确认摘要与本地推送结果一致；完整摘要记录于 CHANGELOG.md。未设置模糊的 `latest` 标签。发布记录另行提交，`v0.1.0` 保持指向实际构建提交。
 
 ## Go 后端迁移
 

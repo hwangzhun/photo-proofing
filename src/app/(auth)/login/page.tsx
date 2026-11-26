@@ -1,25 +1,28 @@
-import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { Aperture } from "lucide-react";
-import { getAuth } from "@/server/auth";
+import { goSession, goSetupStatus } from "@/server/go-backend";
 import { LoginForm } from "@/components/layout/login-form";
+import { AuthShell } from "@/components/layout/auth-shell";
+import { AuthUnavailable } from "@/components/layout/auth-unavailable";
 
-export default async function LoginPage() {
-  const requestHeaders = await headers();
-  if (await getAuth().api.getSession({ headers: requestHeaders }))
-    redirect("/dashboard");
+export default async function LoginPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ initialized?: string }>;
+}) {
+  const state = await Promise.all([goSession(), goSetupStatus()]).catch(
+    () => null,
+  );
+  if (!state)
+    return (
+      <AuthShell>
+        <AuthUnavailable />
+      </AuthShell>
+    );
+  if (state[0]) redirect("/dashboard");
+  if (!state[1].initialized) redirect("/setup");
   return (
-    <main className="login-page">
-      <div className="login-brand">
-        <span className="brand-icon">
-          <Aperture size={22} />
-        </span>{" "}
-        Photo Proofing
-      </div>
-      <div className="login-content">
-        <LoginForm />
-      </div>
-      <div className="login-footer">摄影工作室 · 私有工作台</div>
-    </main>
+    <AuthShell>
+      <LoginForm initialized={(await searchParams).initialized === "1"} />
+    </AuthShell>
   );
 }

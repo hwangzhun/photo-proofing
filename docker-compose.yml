@@ -1,12 +1,9 @@
 name: photo-proofing
-x-app: &app
-  image: photo-proofing-local:1
+x-backend: &backend
+  image: ${PROOFING_IMAGE_REPOSITORY:-photo-proofing}:backend-${PROOFING_VERSION:-local}
   build:
     context: .
-    args:
-      S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-${S3_ENDPOINT:-}}
-      S3_BUCKET: ${S3_BUCKET:-photo-proofing}
-      OSS_CUSTOM_ENDPOINTS: ${OSS_CUSTOM_ENDPOINTS:-}
+    dockerfile: backend/Dockerfile
   env_file: ${PROOFING_ENV_FILE:-.env}
   environment:
     TZ: ${TZ:-Asia/Shanghai}
@@ -29,24 +26,48 @@ services:
     restart: unless-stopped
     mem_limit: 768m
   migrate:
-    <<: *app
-    command: ["pnpm", "db:migrate"]
+    <<: *backend
+    command: ["migrate"]
     depends_on:
       db:
         condition: service_healthy
     mem_limit: 512m
-  web:
-    <<: *app
+  api:
+    <<: *backend
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-caddy}
+      SETUP_TOKEN_HASH: ${SETUP_TOKEN_HASH:-}
     depends_on:
       migrate:
         condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "proofing", "health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+    mem_limit: 512m
+  web:
+    image: ${PROOFING_IMAGE_REPOSITORY:-photo-proofing}:web-${PROOFING_VERSION:-local}
+    build:
+      context: .
+      args:
+        S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-${S3_ENDPOINT:-}}
+        S3_BUCKET: ${S3_BUCKET:-photo-proofing}
+        OSS_CUSTOM_ENDPOINTS: ${OSS_CUSTOM_ENDPOINTS:-}
+    environment:
+      GO_BACKEND_URL: http://api:8080
+      OSS_CUSTOM_ENDPOINTS: ${OSS_CUSTOM_ENDPOINTS:-}
+      TZ: ${TZ:-Asia/Shanghai}
+    init: true
     healthcheck:
       test:
         [
           "CMD",
           "node",
           "-e",
-          "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))",
+          "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))",
         ]
       interval: 10s
       timeout: 5s
@@ -54,13 +75,13 @@ services:
     restart: unless-stopped
     mem_limit: 1024m
   worker:
-    <<: *app
-    command: ["pnpm", "worker"]
+    <<: *backend
+    command: ["worker"]
     depends_on:
       migrate:
         condition: service_completed_successfully
     healthcheck:
-      test: ["CMD", "node", "scripts/worker-health.cjs"]
+      test: ["CMD", "proofing", "worker:health"]
       interval: 15s
       timeout: 5s
       retries: 6
@@ -80,6 +101,8 @@ services:
       - caddy-config:/config
     depends_on:
       web:
+        condition: service_healthy
+      api:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:2019/config/"]

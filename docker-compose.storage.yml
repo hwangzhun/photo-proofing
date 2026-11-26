@@ -26,7 +26,7 @@ services:
       retries: 20
     restart: unless-stopped
     mem_limit: 768m
-  web:
+  api:
     depends_on:
       object-storage:
         condition: service_healthy

@@ -176,7 +176,7 @@ export async function requestArchive(
         storageKey: await newStorageKey(
           tx,
           ownerId,
-          `projects/${projectId}/exports/${id}.zip`,
+          `photo-proofing/${projectId}/exports/${id}.zip`,
         ),
         expiresAt: new Date(Date.now() + 24 * 60 * 60_000),
       },

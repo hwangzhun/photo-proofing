@@ -4,7 +4,8 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
 import { Aperture, ChevronDown, Database, FolderOpen, Gauge, LogOut, Settings2, SunMoon, WandSparkles } from "lucide-react";
-import { createAuthClient } from "better-auth/react";
+import { json } from "@/lib/api";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Breadcrumb, BreadcrumbItem, BreadcrumbList, BreadcrumbPage } from "@/components/ui/breadcrumb";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -18,7 +19,6 @@ const nav = [
   { path: "/storage", label: "存储管理", Icon: Database },
   { path: "/settings", label: "系统设置", Icon: Settings2 },
 ];
-const auth = createAuthClient();
 
 export function DashboardShell({ children, name, email, studio, sidebarOpen }: { children: React.ReactNode; name: string; email: string; studio: string; sidebarOpen: boolean }) {
   const path = usePathname();
@@ -39,7 +39,13 @@ export function DashboardShell({ children, name, email, studio, sidebarOpen }: {
       </SidebarMenu></SidebarGroup></SidebarContent>
       <SidebarFooter><SidebarMenu><SidebarMenuItem><DropdownMenu>
         <DropdownMenuTrigger asChild><SidebarMenuButton size="lg"><span className="user-avatar">{name.slice(0, 1)}</span><span className="brand-text"><strong>{name}</strong><small>{email}</small></span><ChevronDown className="ml-auto" /></SidebarMenuButton></DropdownMenuTrigger>
-        <DropdownMenuContent side="top" align="start"><DropdownMenuItem onSelect={async () => { await auth.signOut(); router.replace("/login"); router.refresh(); }}><LogOut /> 退出登录</DropdownMenuItem></DropdownMenuContent>
+        <DropdownMenuContent side="top" align="start"><DropdownMenuItem onSelect={async () => { try {
+          await json("/api/auth/sign-out", "POST");
+          router.replace("/login");
+          router.refresh();
+        } catch {
+          toast.error("退出失败，请重试。");
+        } }}><LogOut /> 退出登录</DropdownMenuItem></DropdownMenuContent>
       </DropdownMenu></SidebarMenuItem></SidebarMenu></SidebarFooter>
     </Sidebar>
     <SidebarInset>

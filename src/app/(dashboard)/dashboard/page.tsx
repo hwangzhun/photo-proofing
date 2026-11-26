@@ -11,58 +11,36 @@ import {
 } from "lucide-react";
 import { buttonVariants } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { db } from "@/server/db";
-import { admin } from "@/server/http";
+import { adminRead } from "@/server/go-backend";
 import { defaultTimeZone, formatDate } from "@/lib/dates";
 import { statusLabel } from "@/schemas/project";
 
 export default async function Dashboard() {
-  const { id: ownerId } = await admin();
-  const [statuses, tasks, recent, submissions, originals, variants, workspace] =
-    await Promise.all([
-      db.project.groupBy({ by: ["status"], where: { ownerId }, _count: true }),
-      db.retouchTask.count({
-        where: { project: { ownerId }, status: { not: "DONE" } },
-      }),
-      db.project.findMany({
-        where: { ownerId },
-        orderBy: { updatedAt: "desc" },
-        take: 6,
-        include: {
-          _count: {
-            select: { photos: { where: { processingStatus: "READY" } } },
-          },
-        },
-      }),
-      db.selectionSubmission.findMany({
-        where: { project: { ownerId } },
-        orderBy: { submittedAt: "desc" },
-        take: 6,
-        include: {
-          project: { select: { name: true } },
-          selectionSession: { select: { clientName: true } },
-        },
-      }),
-      db.photo.aggregate({
-        where: { project: { ownerId }, processingStatus: { not: "UPLOADING" } },
-        _sum: { fileSize: true },
-      }),
-      db.photoVariant.aggregate({
-        where: { photo: { project: { ownerId } } },
-        _sum: { fileSize: true },
-      }),
-      db.workspaceSettings.findUnique({
-        where: { ownerId },
-        select: { timezone: true },
-      }),
-    ]);
-  const counts = Object.fromEntries(
-    statuses.map((item) => [item.status, item._count]),
-  );
+  const { counts, tasks, recent, submissions, bytes, timezone } =
+    await adminRead<{
+      counts: Partial<Record<keyof typeof statusLabel, number>>;
+      tasks: number;
+      recent: {
+        id: string;
+        name: string;
+        clientName: string;
+        status: keyof typeof statusLabel;
+        photos: number;
+      }[];
+      submissions: {
+        id: string;
+        projectId: string;
+        name: string;
+        clientName: string;
+        submittedAt: string;
+      }[];
+      bytes: number;
+      timezone: string | null;
+    }>("/api/dashboard");
   const cards = [
     [
       "项目总数",
-      statuses.reduce((sum, entry) => sum + entry._count, 0),
+      Object.values(counts).reduce((sum, count) => sum + count, 0),
       FolderOpen,
     ],
     ["等待选片", counts.WAITING || 0, Clock4],
@@ -77,7 +55,6 @@ export default async function Dashboard() {
     ["待精修照片", tasks, WandSparkles],
     ["已完成项目", counts.COMPLETED || 0, Camera],
   ] as const;
-  const bytes = (originals._sum.fileSize || 0) + (variants._sum.fileSize || 0);
   return (
     <>
       <div className="page-title">
@@ -124,7 +101,7 @@ export default async function Dashboard() {
                         {p.name}
                       </strong>
                       <small className="muted">
-                        {p.clientName} · {p._count.photos} 张
+                        {p.clientName} · {p.photos} 张
                       </small>
                     </div>
                     <Badge variant="outline">{statusLabel[p.status]}</Badge>
@@ -151,13 +128,13 @@ export default async function Dashboard() {
                       href={`/projects/${s.projectId}?tab=results`}
                       className="block text-sm font-medium hover:underline"
                     >
-                      {s.project.name}
+                      {s.name}
                     </Link>
                     <small className="muted">
-                      {s.selectionSession.clientName} ·{" "}
+                      {s.clientName} ·{" "}
                       {formatDate(
                         s.submittedAt,
-                        workspace?.timezone || defaultTimeZone,
+                        timezone || defaultTimeZone,
                         true,
                       )}
                     </small>

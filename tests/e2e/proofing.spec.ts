@@ -41,6 +41,7 @@ test("管理员上传照片，客户标记、保存、提交和重新开放", as
   await page.waitForURL(/projects\/[0-9a-f-]+$/);
   const projectId = page.url().split("/").at(-1)!;
   const projectApi = `/api/projects/${projectId}`;
+  const cleanupAddresses: string[] = [];
   const customer = await browser.newContext({
     baseURL,
     viewport: testInfo.project.use.viewport,
@@ -94,10 +95,34 @@ test("管理员上传照片，客户标记、保存、提交和重新开放", as
     ).json();
     expect(items).toHaveLength(2);
     expect(items[0].width).toBe(480);
+    expect(new URL(items[0].thumb).pathname).toContain(
+      `/photo-proofing/${projectId}/photos/`,
+    );
+    cleanupAddresses.push(items[0].thumb);
+    const original = await page.request.get(
+      projectApi + "/photos?photo=" + items[0].id + "&v=ORIGINAL",
+      { maxRedirects: 0 },
+    );
+    expect(original.status()).toBe(307);
+    const originalAddress = original.headers().location;
+    expect(new URL(originalAddress).pathname).toContain(
+      `/photo-proofing/${projectId}/photos/`,
+    );
+    expect((await page.request.get(originalAddress)).ok()).toBeTruthy();
+    cleanupAddresses.push(originalAddress);
+    const anonymousAddress = new URL(originalAddress);
+    anonymousAddress.search = "";
+    expect([401, 403]).toContain(
+      (await page.request.get(anonymousAddress.href)).status(),
+    );
     const preview = await page.request.get(
       projectApi + "/photos?photo=" + items[0].id + "&v=HD",
     );
     expect((await sharp(await preview.body()).metadata()).width).toBe(1800);
+    expect(new URL(preview.url()).pathname).toContain(
+      `/photo-proofing/${projectId}/photos/`,
+    );
+    cleanupAddresses.push(preview.url());
 
     await page.getByRole("tab", { name: "项目概览" }).click();
     await page.getByRole("button", { name: "创建分享链接" }).click();
@@ -320,6 +345,10 @@ test("管理员上传照片，客户标记、保存、提交和重新开放", as
       .toBe("READY");
     const zip = await page.request.get(jobPath + "?download=1");
     expect(zip.ok()).toBeTruthy();
+    expect(new URL(zip.url()).pathname).toContain(
+      `/photo-proofing/${projectId}/exports/`,
+    );
+    cleanupAddresses.push(zip.url());
     const zipPath = testInfo.outputPath("retouch.zip");
     writeFileSync(zipPath, await zip.body());
     const python = process.platform === "win32" ? "python" : "python3";
@@ -448,6 +477,15 @@ test("管理员上传照片，客户标记、保存、提交和重新开放", as
     expect(errors).toEqual([]);
   } finally {
     await customer.close();
-    await page.request.delete(projectApi, { headers: origin });
+    expect(
+      (await page.request.delete(projectApi, { headers: origin })).ok(),
+    ).toBeTruthy();
+    for (const address of cleanupAddresses) {
+      await expect
+        .poll(async () => (await page.request.get(address)).status(), {
+          timeout: 30000,
+        })
+        .toBe(404);
+    }
   }
 });

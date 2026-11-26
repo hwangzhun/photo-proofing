@@ -1,14 +1,31 @@
 /* eslint-disable @next/next/no-img-element -- Authorized, resized S3 derivatives. */
-import { cookies } from "next/headers";
+import type { ComponentProps } from "react";
 import { Aperture, Link2Off } from "lucide-react";
-import { db } from "@/server/db";
-import { HttpError } from "@/server/http";
 import { formatDate } from "@/lib/dates";
-import { cookieValid, findShare, shareCookie } from "@/server/services/shares";
-import { gallerySettings, summary } from "@/server/services/selections";
-import { signedImage } from "@/server/storage/objects";
 import { GalleryEntry } from "@/components/gallery/entry";
 import { Gallery } from "@/components/gallery/gallery";
+import { ApiError } from "@/lib/api";
+import { goRead } from "@/server/go-backend";
+
+type GalleryData = {
+  project: Omit<ComponentProps<typeof Gallery>["project"], "date"> & {
+    shootDate: string | null;
+  };
+  initial: ComponentProps<typeof Gallery>["initial"] | null;
+  passwordRequired: boolean;
+  cover: string | null;
+};
+
+async function loadGallery(token: string): Promise<GalleryData | null> {
+  try {
+    return await goRead<GalleryData>(
+      `/api/gallery/${encodeURIComponent(token)}/page`,
+    );
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return null;
+    throw error;
+  }
+}
 
 export default async function GalleryPage({
   params,
@@ -16,11 +33,8 @@ export default async function GalleryPage({
   params: Promise<{ token: string }>;
 }) {
   const { token } = await params;
-  const link = await findShare(token).catch((error: unknown) => {
-    if (error instanceof HttpError) return null;
-    throw error;
-  });
-  if (!link)
+  const data = await loadGallery(token);
+  if (!data)
     return (
       <main className="gallery-theme gallery-entry">
         <div className="gallery-entry-card">
@@ -30,52 +44,18 @@ export default async function GalleryPage({
         </div>
       </main>
     );
-  const settings = gallerySettings(link);
-  const studio = link.project.owner.workspace?.studioName || "摄影工作室";
-  const logo = link.project.owner.workspace?.logo;
-  const logoUrl = logo ? await signedImage(logo) : null;
-  const project = {
-    name: link.project.name,
-    client: link.selection.clientName,
-    studio,
-    logoUrl,
-    description: link.project.description,
-    date: formatDate(link.project.shootDate, "UTC"),
-    limit: link.project.selectionLimit,
-    extraAllowed: link.project.allowExtraSelection,
-    price: link.project.extraSelectionPrice,
-    exact: link.project.requireExactCount,
-    settings,
-  };
-  const cookie = (await cookies()).get(shareCookie(link.id))?.value;
-  const authorized = cookieValid(cookie, link.id, link.selection.id);
-  let cover: string | null = null;
-  if (!authorized && !link.passwordHash) {
-    const photo = await db.photo.findFirst({
-      where: {
-        projectId: link.projectId,
-        processingStatus: "READY",
-        ...(link.project.coverPhotoId ? { id: link.project.coverPhotoId } : {}),
-      },
-      orderBy: { createdAt: "asc" },
-      include: {
-        variants: {
-          where: { type: settings.watermark ? "WATERMARK_PREVIEW" : "PREVIEW" },
-        },
-      },
-    });
-    const storageKey = photo?.variants[0]?.storageKey;
-    if (storageKey) cover = await signedImage(storageKey);
-  }
-
+  const {
+    project: { shootDate, ...details },
+    cover,
+    initial,
+    passwordRequired,
+  } = data;
+  const project = { ...details, date: formatDate(shootDate, "UTC") };
+  const { studio, logoUrl } = project;
   return (
     <main className="gallery-theme">
-      {authorized ? (
-        <Gallery
-          token={token}
-          project={project}
-          initial={JSON.parse(JSON.stringify(await summary(link)))}
-        />
+      {initial ? (
+        <Gallery token={token} project={project} initial={initial} />
       ) : (
         <div className="gallery-entry">
           <div className="gallery-entry-card">
@@ -92,10 +72,7 @@ export default async function GalleryPage({
             {project.description && (
               <p className="whitespace-pre-wrap">{project.description}</p>
             )}
-            <GalleryEntry
-              token={token}
-              passwordRequired={!!link.passwordHash}
-            />
+            <GalleryEntry token={token} passwordRequired={passwordRequired} />
           </div>
         </div>
       )}

@@ -1,4 +1,11 @@
 {$CADDY_SITE:localhost} {
     encode zstd gzip
-    reverse_proxy web:3000
+    handle /api/* {
+        reverse_proxy api:8080 {
+            header_up X-Forwarded-For {remote_host}
+        }
+    }
+    handle {
+        reverse_proxy web:3000
+    }
 }

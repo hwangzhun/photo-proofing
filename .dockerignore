@@ -1,4 +1,6 @@
 .git
+.github
+.next-release
 .env*
 .local
 backup
@@ -10,3 +12,5 @@ coverage
 **/__pycache__
 *.tsbuildinfo
 docker/storage-identity.json
+*.pem
+*.key

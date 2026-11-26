@@ -5,10 +5,8 @@ import { WatermarkForm } from "@/components/settings/watermark-form";
 import { WorkspaceForm } from "@/components/settings/workspace-form";
 import { buttonVariants } from "@/components/ui/button";
 import { watermarkInput } from "@/schemas/workspace";
-import { db } from "@/server/db";
-import { admin } from "@/server/http";
-import { storageSettings } from "@/server/services/storage-settings";
-import { signedImage } from "@/server/storage/objects";
+import { adminRead } from "@/server/go-backend";
+import type { CloudStorage } from "@/schemas/storage";
 import { ossCustomEndpoints } from "@/lib/storage-endpoints";
 
 const sections = [
@@ -22,17 +20,25 @@ export default async function Settings({
 }: {
   searchParams: Promise<{ section?: string }>;
 }) {
-  const user = await admin();
   const section = (await searchParams).section;
   const active = sections.find(({ id }) => id === section)?.id ?? "studio";
-  const workspace =
-    active === "storage"
-      ? null
-      : await db.workspaceSettings.findUnique({
-          where: { ownerId: user.id },
-        });
+  const {
+    workspace,
+    logo,
+    hasLogo,
+    configs = [],
+  } = await adminRead<{
+    workspace?: {
+      studioName: string;
+      timezone: string;
+      updatedAt: string | null;
+      defaultWatermark: unknown;
+    };
+    logo?: string | null;
+    hasLogo?: boolean;
+    configs?: CloudStorage[];
+  }>(`/api/settings?section=${active}`);
   const studioName = workspace?.studioName || "摄影工作室";
-  const configs = active === "storage" ? await storageSettings(user.id) : [];
   return (
     <>
       <div className="page-title">
@@ -57,16 +63,16 @@ export default async function Settings({
       </nav>
       {active === "studio" && (
         <WorkspaceForm
-          key={workspace?.updatedAt.toISOString()}
+          key={workspace?.updatedAt}
           studioName={studioName}
           timezone={workspace?.timezone || "Asia/Shanghai"}
-          logo={workspace?.logo ? await signedImage(workspace.logo) : null}
+          logo={logo ?? null}
         />
       )}
       {active === "watermark" && (
         <WatermarkForm
           studioName={studioName}
-          hasLogo={Boolean(workspace?.logo)}
+          hasLogo={Boolean(hasLogo)}
           initial={watermarkInput.parse(workspace?.defaultWatermark || {})}
         />
       )}

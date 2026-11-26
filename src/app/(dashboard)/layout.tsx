@@ -1,7 +1,7 @@
 import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
 import { DashboardShell } from "@/components/layout/dashboard-shell";
-import { admin } from "@/server/http";
-import { db } from "@/server/db";
+import { adminRead, goSession } from "@/server/go-backend";
 import { TimeZoneProvider } from "@/components/layout/time-zone";
 import { defaultTimeZone } from "@/lib/dates";
 
@@ -10,10 +10,12 @@ export default async function Layout({
 }: {
   children: React.ReactNode;
 }) {
-  const user = await admin();
-  const workspace = await db.workspaceSettings.findUnique({
-    where: { ownerId: user.id },
-  });
+  const session = await goSession();
+  if (!session) redirect("/login");
+  const { user } = session;
+  const { workspace } = await adminRead<{
+    workspace: { studioName: string; timezone: string };
+  }>("/api/settings");
   const sidebarOpen = (await cookies()).get("sidebar_state")?.value !== "false";
   return (
     <DashboardShell

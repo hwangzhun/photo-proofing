@@ -102,7 +102,7 @@ export async function handleUpload(ownerId: string, input: Input) {
             storageKey: await newStorageKey(
               tx,
               ownerId,
-              `projects/${input.projectId}/photos/${randomUUID()}/original.${extension}`,
+              `photo-proofing/${input.projectId}/photos/${randomUUID()}/original.${extension}`,
             ),
             fileSize: input.size,
           },

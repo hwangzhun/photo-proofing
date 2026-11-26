@@ -1,7 +1,40 @@
 # 开发进度
 
+## Git 与镜像版本管理（2026-11-26）
+
+- 沿用 `package.json` 版本 `0.1.0`，增加统一版本的 Web / Backend 镜像命名、OCI 版本及 Git 提交标签、发布前检查和 Docker Hub 推送脚本。正式发布要求干净工作区及指向当前提交的 `v<版本>` 标签；未提交构建使用 `-snapshot`，禁止通过脚本推送。
+- 增加 RELEASE.md、CHANGELOG.md、Git 换行约定和构建上下文排除规则；Compose 支持按命名空间及版本拉取部署，原有本地构建仍可用。
+- 本次实际通过 `pnpm typecheck`、`pnpm lint`、`pnpm test`（10 项）、发布文件 Prettier 检查、`git diff --check`；内置及外部存储 Compose 均通过 `config --quiet`，确认版本参数映射至两张 `0.1.0` 镜像。正式检查拒绝未提交工作区，快照推送检查按预期拒绝。
+- 本机构建了 `linux/amd64` 的 `photo-proofing-web:0.1.0-snapshot` 和 `photo-proofing-backend:0.1.0-snapshot`。Web 隔离容器在无网络环境启动，`/login` 返回 HTTP 200，并核对响应 CSP 包含本地存储入口；该检查只验证页面及故障状态渲染，不代表数据库和完整业务端到端验收。本次未重新运行 Playwright 或 Go 集成测试。
+- 用户已授权将当前全部项目代码提交为版本基线，并指定 Docker Hub 单仓库 `photo-proofing`。已通过本机凭证管理器确认用户名为 `hwangzhun`；发布目标为 `hwangzhun/photo-proofing:web-0.1.0` 和 `hwangzhun/photo-proofing:backend-0.1.0`。Git 未配置远程，代码及标签仅在本地保存。实际推送结果在发布后追加记录。Web 存储 CSP 为构建时配置，本次使用默认本地存储入口 `http://localhost:8333`，自定义入口须按 RELEASE.md 构建。
+- 提交基线前再次通过 TypeScript、ESLint、Vitest 10 项、Python 1 项及两种 Compose 配置检查；在与后端源码匹配的 Go 构建容器中通过 `go test ./...`、`go vet ./...`，未连接集成测试数据库。已核对待提交文件清单，未发现识别规则覆盖的私钥、AWS Access Key、GitHub Token 或 Docker Hub Token；私有环境配置和本机登录凭证未纳入提交。
+
+## Go 后端迁移
+
+- 重写前在本地 `main` 保存 Git 基线 `241bf27`。Go API 接管管理员认证和业务接口，独立 Go Worker 使用 River，Next.js 保留页面和浏览器交互。Prisma 与旧 Worker 的代码和依赖留作开发期回归对照，生产镜像不使用它们。
+- 使用隔离 PostgreSQL 验证全新安装和 Prisma 旧库接管，应用迁移 3 条、River 迁移 8 条。验证 Better Auth 密码哈希及使用合成密钥的旧云桶密文。Go 集成测试复现并发争抢最后一个名额、重复提交和撤销分享。
+- 私有 SeaweedFS Compose 验证全部服务健康、Go 管理员初始化和退出后会话失效。Playwright 通过桌面与 Pixel 7 模拟移动端的项目和客户选片流程、历史 TXT/CSV/XLSX 和 ZIP、水印设置及桌面分片自动重试。分片和大相册独立用例限定桌面，真实外部云桶未连接。
+- 在同一隔离旧库排空 pg-boss 后启动 Go。Go 读取基线生成的受密码保护链接、客户 Cookie 和原有私有图片。排空 River 并切回基线后，旧后台读取 Go 写入的分享令牌，旧相册接受 Go 签发的客户 Cookie 并读取 Go 生成的衍生图。
+
+同一主机、同一隔离 PostgreSQL 和私有 SeaweedFS 上顺序测试。两版各使用同一批 1,000 张合成 JPEG，分辨率 2400 × 1600，经签名直传并处理到全部就绪。图库用例另用 1,000 张有真实对象的合成样片。内存为 Web、API 和 Worker 容器的 cgroup 用量合计，扣除 inactive file cache，批处理中每 100 ms 采样一次。镜像大小使用 `docker image inspect` 的 `Size`，同一版本中重复使用的镜像只计一次。延迟为单次本机 Chromium 实测。
+
+| 指标 | 基线 `241bf27` | Go 版 |
+| --- | ---: | ---: |
+| 运行镜像合计 | 556.5 MiB | 242.5 MiB |
+| 空闲内存 | 490.2 MiB | 130.2 MiB |
+| 批处理峰值内存 | 926.7 MiB | 734.2 MiB |
+| 上传和处理至 1,000 张全部就绪 | 502.0 s | 61.4 s |
+| 相册首批图片 | 352 ms | 272 ms |
+| 16 次翻页和滚动 | 2,969 ms | 2,952 ms |
+| 精修筛选 | 82 ms | 68 ms |
+| 末张照片标记保存 | 873 ms | 861 ms |
+
 ## 2026-11-26
 
+- 新增一次性安装码保护的网页管理员初始化：空库访问 `/login` 会进入 `/setup`，服务端以 SHA-256 摘要校验安装码，和命令行共用 advisory lock、密码规则及原子事务；初始化后拒绝重复注册且不自动登录。初始化每 IP/全实例限流，登录增加规范化邮箱限流，可信代理仅来自 `TRUSTED_PROXIES`，Caddy 覆盖转发头，页面覆盖配置缺失、后端故障、键盘提交及移动端布局。Go race/vet、TypeScript、ESLint、Vitest、Python、桌面及移动端初始化和业务回归均通过。
+- 新照片和新 ZIP 使用 `photo-proofing/` 前缀；衍生图沿用原图路径，数据库已有旧 Key 保持读取兼容。隔离私有 SeaweedFS 验证上传、衍生图、ZIP、匿名访问拒绝及项目删除后的对象清理；未迁移或删除历史测试对象。
+- 修复七牛云 S3 匿名权限检查误报：兼容 HTTP 400 XML `NotSupportAnonymous`，仅针对七牛云 S3 域名及该明确错误码放行，其他异常仍拒绝。新增 9 个回归场景，后端 `go test ./...`、`go vet ./...` 及镜像编译通过。本地 API 已应用修复；华南七牛云真实连接测试返回 200，完成签名读写、CORS、匿名请求拒绝和测试对象清理，未保存或切换存储配置。
+- 七牛云设置补充 S3 地域提示：华南 `z2` 应填写 `cn-south-1`。本地真实连接测试以 `cn-south-1` 通过输入校验，随后返回 CORS 未允许本站 PUT 和 Content-Type；尚未验证密钥及完整读写流程，未保存或切换存储。TypeScript 和该组件 ESLint 通过。
 - 将系统设置拆为工作室、水印和对象存储。新安装默认使用服务器本地 SeaweedFS。后台提供阿里云 OSS、七牛云 Kodo、腾讯云 COS 的配置和连接测试。旧对象按原目标继续读取，云桶密钥加密保存。
 - 生产构建、TypeScript、ESLint、Vitest 4 项与隔离 PostgreSQL 迁移通过。Playwright 桌面及 Pixel 7 模拟移动端设置和主流程通过，桌面分片上传与权限测试通过，另单独通过了 1,000 张真实存储对象的图库测试。实测 PNG Logo 上传和 WebP 水印预览。
 - 两个隔离的私有 SeaweedFS 桶验证签名直传、Worker 处理、存储来回切换和旧图读取。切回本地后删除项目，确认原云配置对应的测试桶已清理。使用测试凭证验证了三家云端点签名和批量删除校验头。本次验收未连接真实云桶。

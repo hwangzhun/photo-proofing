@@ -59,6 +59,22 @@ test("分片上传、水印、链接过期与项目权限隔离", async ({
       .toBuffer();
     expect(image.length).toBeGreaterThan(16 * 1024 ** 2);
     const actions: string[] = [];
+    let interruptedPart: string | null = null;
+    let retriedPart = false;
+    await page.route(
+      (url) => url.searchParams.has("partNumber") && url.searchParams.has("uploadId"),
+      async (route) => {
+        if (route.request().method() !== "PUT") return route.continue();
+        const url = new URL(route.request().url());
+        const part = url.searchParams.get("partNumber");
+        if (interruptedPart === null && part !== null) {
+          interruptedPart = part;
+          return route.abort("failed");
+        }
+        if (part === interruptedPart) retriedPart = true;
+        await route.continue();
+      },
+    );
     page.on("request", (request) => {
       if (request.url().endsWith("/api/uploads"))
         actions.push(request.postDataJSON()?.action);
@@ -78,6 +94,7 @@ test("分片上传、水印、链接过期与项目权限隔离", async ({
       actions.filter((action) => action === "part").length,
     ).toBeGreaterThan(1);
     expect(actions).toContain("completeMultipart");
+    expect(retriedPart).toBe(true);
     await page.keyboard.press("Escape");
     await expect(
       page.getByRole("button", { name: "查看 分片测试.png" }),

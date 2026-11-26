@@ -2,6 +2,7 @@ import type { NextConfig } from "next";
 import { ossCustomEndpoints } from "./src/lib/storage-endpoints";
 
 const nextConfig: NextConfig = {
+  output: "standalone",
   agentRules: false,
   poweredByHeader: false,
   logging: {
@@ -9,6 +10,17 @@ const nextConfig: NextConfig = {
   },
   turbopack: {
     rules: { "*.css": { loaders: ["@tailwindcss/turbopack"], as: "*.css" } },
+  },
+  async rewrites() {
+    const backend = process.env.GO_BACKEND_URL;
+    return backend
+      ? [
+          {
+            source: "/api/:path*",
+            destination: `${new URL(backend).origin}/api/:path*`,
+          },
+        ]
+      : [];
   },
   async headers() {
     const storage = process.env.S3_PUBLIC_ENDPOINT || process.env.S3_ENDPOINT;

@@ -168,7 +168,9 @@ export function StorageForm({
               className="grid gap-4 sm:grid-cols-2"
             >
               <div className="field">
-                <Label htmlFor="storage-region">地域代码</Label>
+                <Label htmlFor="storage-region">
+                  {provider === "QINIU" ? "S3 地域代码" : "地域代码"}
+                </Label>
                 <Input
                   id="storage-region"
                   name="region"
@@ -177,6 +179,11 @@ export function StorageForm({
                   readOnly={Boolean(saved)}
                   required
                 />
+                {provider === "QINIU" && (
+                  <p className="muted text-xs">
+                    请填写 S3 Region ID。华南 z2 对应 cn-south-1，不能直接填写 z2。
+                  </p>
+                )}
               </div>
               <div className="field">
                 <Label htmlFor="storage-bucket">

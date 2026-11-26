@@ -30,7 +30,7 @@ test("一千张照片的分页、虚拟滚动、搜索及标记", async ({
     where: { email: ownerEmail },
   });
   const projectId = randomUUID();
-  const root = `projects/${projectId}/photos`;
+  const root = `photo-proofing/${projectId}/photos`;
   const data = Array.from({ length: 1000 }, (_, index) => {
     const id = randomUUID();
     const stem = "样片-" + (index + 1).toString().padStart(4, "0");
@@ -163,9 +163,17 @@ test("一千张照片的分页、虚拟滚动、搜索及标记", async ({
     const markMs = Math.round(performance.now() - markStart);
     await page.evaluate(() => window.scrollTo(0, 0));
     await expect(first).toBeVisible();
+    const filterStart = performance.now();
+    const filtered = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).searchParams.get("filter") === "selected" &&
+        response.ok(),
+    );
     await page.locator('[data-filter="selected"]').click();
+    await filtered;
     await expect(last).toHaveAttribute("aria-pressed", "true");
     await expect(page.locator(".gallery-open-photo")).toHaveCount(1);
+    const filterMs = Math.round(performance.now() - filterStart);
     await page.locator('[data-filter="all"]').click();
     await page.getByRole("textbox", { name: "搜索文件名" }).fill("样片-0523");
     await expect(
@@ -173,7 +181,7 @@ test("一千张照片的分页、虚拟滚动、搜索及标记", async ({
     ).toBeVisible();
     await expect(page.locator(".gallery-open-photo")).toHaveCount(1);
     process.stdout.write(
-      `1000 张照片。本地首批图片 ${firstPageMs} ms，16 次翻页及滚动 ${elapsed} ms，末张标记保存 ${markMs} ms。\n`,
+      `1000 张照片。本地首批图片 ${firstPageMs} ms，16 次翻页及滚动 ${elapsed} ms，精修筛选 ${filterMs} ms，末张标记保存 ${markMs} ms。\n`,
     );
   } finally {
     const removed = await page.request

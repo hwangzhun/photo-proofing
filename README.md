@@ -25,7 +25,19 @@ cp .env.example .env
 chmod 600 .env
 ```
 
-写入独立随机的 `BETTER_AUTH_SECRET`、数据库密码和对象存储凭证，并保持 `DATABASE_URL` 和 `POSTGRES_PASSWORD` 一致。数据库地址填写 `db:5432`。可用 `openssl rand -hex 32` 生成随机值。数据库密码包含 URL 保留字符时，须在 `DATABASE_URL` 中编码。示例配置通过 `COMPOSE_FILE` 默认启用保存在服务器数据卷的 SeaweedFS。
+写入独立随机的 `BETTER_AUTH_SECRET`、`POSTGRES_PASSWORD` 和对象存储凭证，可用 `openssl rand -hex 32` 生成随机值。内置数据库自动生成连接地址，无需配置 `DATABASE_URL`。示例配置通过 `COMPOSE_FILE` 默认启用保存在服务器数据卷的 SeaweedFS。
+
+### 应用与 PostgreSQL 使用同一镜像
+
+默认 Compose 在应用镜像中运行 PostgreSQL 18；使用自带 SeaweedFS 时，按下方说明配置存储。设置 `POSTGRES_USER`、`POSTGRES_DB` 和随机的 `POSTGRES_PASSWORD`；内置模式自动生成连接地址，忽略 `.env` 中的 `DATABASE_URL`。数据库仅监听容器回环地址，文件保存在 `embedded-postgres` 卷，容器更新不会删除该卷。Caddy 和可选的 SeaweedFS 仍是独立镜像。
+
+```sh
+docker compose build app
+docker compose up -d
+docker compose ps -a
+```
+
+在 1Panel 的「容器 → 编排」中使用 `docker-compose.yml` 的内容创建编排；如需自带 SeaweedFS，还需合并 `docker-compose.storage.yml` 的服务配置。将 `POSTGRES_PASSWORD` 等 Compose 插值变量填入编排环境变量，同时通过 `PROOFING_ENV_FILE` 指向服务器上的应用环境文件；两者作用不同，应用仍需要认证和存储等运行时配置。初始化后修改 `POSTGRES_PASSWORD` 不会更改已有数据库密码，需通过 PostgreSQL 管理流程更改并同步配置。
 
 ### 使用外部 S3 兼容存储
 
@@ -47,7 +59,6 @@ chmod 600 docker/storage-identity.json
 将身份文件中的两个凭证替换成与 `.env` 一致的值。身份文件也可通过 `S3_IDENTITY_FILE` 指向私有路径。本机 HTTP 验收可使用以下配置，其余环境变量保留在 `.env` 中。
 
 ```dotenv
-DATABASE_URL=postgresql://photo:此处填写与POSTGRES_PASSWORD对应的密码@db:5432/photo
 APP_URL=http://localhost:3080
 BETTER_AUTH_URL=http://localhost:3080
 CADDY_SITE=http://localhost
@@ -66,7 +77,7 @@ docker compose -f docker-compose.yml -f docker-compose.storage.yml up -d
 docker compose -f docker-compose.yml -f docker-compose.storage.yml ps -a
 ```
 
-应用镜像同时包含前端、Go API 和 Worker，Compose 只启动一个 `app` 应用容器。入口先核对 Prisma 迁移账本、应用缺失的 SQL 并安装 River 迁移，成功后启动三个服务进程。统一健康检查覆盖页面、API、数据库和 Worker 心跳；迁移失败或任一服务进程退出都会使容器退出。数据库、Caddy 和对象存储保留独立服务及数据卷。Docker Hub 拉取部署见 [发布说明](RELEASE.md)。
+应用镜像包含前端、Go API、Worker 和 PostgreSQL，Compose 使用一个 `app` 容器运行这些进程。入口先启动数据库并执行迁移，再启动应用服务。统一健康检查覆盖页面、API、数据库和 Worker 心跳；迁移失败或任一服务进程退出都会使容器退出。数据库使用独立持久卷；Caddy 和对象存储保留独立服务及数据卷。Docker Hub 拉取部署见 [发布说明](RELEASE.md)。
 
 ### 初始化管理员
 
@@ -87,7 +98,7 @@ node --input-type=module -e 'import { randomBytes, createHash } from "node:crypt
 ```bash
 read -rsp '首次管理员密码 ' proofing_admin_password
 printf '\n'
-printf '%s' "$proofing_admin_password" | docker compose exec -T app proofing admin:create admin@example.com 摄影师
+printf '%s' "$proofing_admin_password" | docker compose exec -T app proofing-entrypoint admin:create admin@example.com 摄影师
 unset proofing_admin_password
 ```
 
@@ -161,7 +172,7 @@ Compose 的 `app` 不直接映射宿主机端口，`TRUSTED_PROXIES` 默认为�
 
 | 变量                                           | 用途                                                     |
 | ---------------------------------------------- | -------------------------------------------------------- |
-| `DATABASE_URL`                                 | Go API、迁移及 Worker 共用的 PostgreSQL 连接             |
+| `DATABASE_URL`                                 | 外置数据库或本地开发的 PostgreSQL 连接；内置模式自动生成 |
 | `BETTER_AUTH_SECRET`                           | 至少 32 字符，用于认证及现有分享链接加密，随备份安全保管 |
 | `SETUP_TOKEN_HASH`                             | 64 位十六进制 SHA-256 摘要，仅首次网页初始化需要；初始化后移除 |
 | `TRUSTED_PROXIES`                              | 逗号分隔的可信代理 IP、CIDR 或内部 DNS 名称；原生默认留空，Compose 默认 `caddy` |
@@ -189,55 +200,20 @@ Windows 可将 `python3` 改为 `python` 或 `py -3`。逗号分隔的 TXT 加 `
 
 ## 备份与恢复
 
-停止入口、API 和 Worker 后做一致性备份，也可在存储和数据库支持同一静态恢复点的环境中使用快照。备份 PostgreSQL 转储、当前和历史存储桶及加密保管的 `.env`。恢复需要备份时使用的 `BETTER_AUTH_SECRET`，以解密 Share Token 和云桶密钥。下面命令以外部 S3 或已停写的内置桶为例，使用先前启动服务时的 Compose 参数。
+备份数据库、对象存储和加密保管的 `.env`；恢复时需要原 `BETTER_AUTH_SECRET`。内置数据库与应用运行在同一容器，导出期间需确保没有写入，例如安排维护窗口并停止入口：
 
 ```sh
 mkdir -p backup
 chmod 700 backup
-docker compose stop caddy app
-docker compose exec -T db sh -c 'pg_dump -Fc -U "$POSTGRES_USER" "$POSTGRES_DB"' > backup/postgres.dump
+docker compose stop caddy
+docker compose exec -T app sh -c 'pg_dump -h /tmp -U "$POSTGRES_USER" -Fc "$POSTGRES_DB"' > backup/postgres.dump
 ```
 
-外部 S3 可使用服务商快照或 S3 客户端将桶同步至独立备份位置。使用内置桶时，可停止 `object-storage`，将完整数据卷挂载为只读后归档。这里使用 Compose 默认项目名，如指定了 `-p`，将卷名前缀换成实际项目名。
-
-```sh
-docker compose -f docker-compose.yml -f docker-compose.storage.yml stop object-storage
-docker run --rm -v photo-proofing_object-storage:/volume:ro caddy:2.10.2-alpine tar -C /volume -czf - . > backup/object-storage.tar.gz
-```
-
-恢复时使用隔离的新数据库和新桶或空存储卷。启动目标数据库，设定原备份使用的 `BETTER_AUTH_SECRET`，向空数据库运行恢复。
-
-```sh
-docker compose exec -T db sh -c 'pg_restore --exit-on-error --no-owner -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < backup/postgres.dump
-```
-
-将对象备份复制回相同桶名和对象键。内置存储可将上一步的归档解包到空卷。
-
-```sh
-docker run --rm -i -v photo-proofing_object-storage:/volume caddy:2.10.2-alpine tar -C /volume -xzf - < backup/object-storage.tar.gz
-```
-
-恢复环境先用对应版本启动，再验证登录、历史提交、抽样原图和衍生图。备份后可用原启动命令恢复服务。用于切换生产环境前，应先在隔离环境完成恢复演练。
+对象存储应同时备份；使用内置 SeaweedFS 时可停止 `object-storage` 后备份其持久卷。恢复先在隔离环境演练：向空数据库使用 `pg_restore --exit-on-error --no-owner` 导入，并恢复对象桶及原密钥，再验证登录、历史选片与照片。内置模式启动时会自动迁移，恢复前须确保目标库为空且没有应用写入。
 
 ## 更新和回滚
 
-先用隔离库和私有测试桶演练同一流程。保留基线 `241bf27` 对应的 Compose 文件、镜像及环境配置。两版使用相同的数据库卷、对象卷、桶和 `BETTER_AUTH_SECRET`。
-
-1. 构建新镜像 `docker compose build app` 或按 RELEASE.md 拉取指定版本。旧版仍使用其原 Compose 配置：停止 Caddy 和 Web 以暂停写入，保留旧 Worker。检查 `pgboss.job` 中 `photo-image`、`photo-watermark`、`photo-export` 和 `photo-cleanup` 的 `created`、`retry`、`active` 任务。待队列排空后停止旧 Worker，检查残留失败，完成一致性备份。若升级自已撤回的 Go 拆分镜像，停写后检查 River 队列，排空后停止旧 `web`、`api`、`worker`，再用新配置移除旧容器；保留数据卷。
-2. 启动新版 `docker compose up -d`；拉取部署使用 `--no-build`，旧拆分容器停妥后加 `--remove-orphans`。确认 `app` 日志迁移成功且容器健康。在恢复客户访问前，验证旧管理员重新登录、原分享链接及历史对象访问、上传、选片和 ZIP。管理员切换后需重新登录。
-3. 如果旧队列无法排空或迁移核验失败，恢复旧版。合并版本回滚先停止 Caddy 暂停入口，等待 `river_job` 中 `image`、`watermark`、`export` 和 `cleanup` 队列排空，并核对 `discarded` 任务，再停止 `app`。使用旧 Compose 和镜像恢复服务；保留应用数据、已有迁移账本及新增 River 表。有不兼容迁移时按审核过的备份恢复方案处理，不能只回退镜像。
-
-队列检查示例，在对应版本的数据库中执行。
-
-```sql
-SELECT name, state, count(*) FROM pgboss.job
-WHERE name IN ('photo-image','photo-watermark','photo-export','photo-cleanup')
-  AND state IN ('created','retry','active','failed') GROUP BY name, state;
-
-SELECT queue, state, count(*) FROM river_job
-WHERE queue IN ('image','watermark','export','cleanup')
-  AND state IN ('available','running','retryable','scheduled','discarded') GROUP BY queue, state;
-```
+更新前备份数据库、对象数据和环境配置，并在隔离环境验证恢复。构建或拉取新镜像后执行 `docker compose up -d`，检查 `docker compose ps -a` 和 `docker compose logs app`，再验证登录及主要业务流程。保留旧镜像和备份；如需回滚，先停止写入并确认数据库迁移兼容性，必要时从备份恢复，不能假定仅回退镜像就能撤销数据库迁移。
 
 ## 常见问题
 

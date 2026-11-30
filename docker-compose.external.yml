@@ -1,0 +1,70 @@
+name: photo-proofing
+services:
+  db:
+    image: postgres:18.6-bookworm
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-photo}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?请配置 POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-photo}
+      TZ: UTC
+    volumes:
+      - postgres:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+    mem_limit: 768m
+  app:
+    image: ${PROOFING_IMAGE_REPOSITORY:-photo-proofing}:${PROOFING_VERSION:-local}
+    build:
+      context: .
+      args:
+        S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-${S3_ENDPOINT:-}}
+        S3_BUCKET: ${S3_BUCKET:-photo-proofing}
+        OSS_CUSTOM_ENDPOINTS: ${OSS_CUSTOM_ENDPOINTS:-}
+    env_file: ${PROOFING_ENV_FILE:-.env}
+    environment:
+      GO_BACKEND_URL: http://127.0.0.1:8080
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-caddy}
+      SETUP_TOKEN_HASH: ${SETUP_TOKEN_HASH:-}
+      OSS_CUSTOM_ENDPOINTS: ${OSS_CUSTOM_ENDPOINTS:-}
+      TZ: ${TZ:-Asia/Shanghai}
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "proofing-entrypoint", "health"]
+      interval: 15s
+      timeout: 10s
+      start_period: 60s
+      retries: 6
+    stop_grace_period: 35s
+    restart: unless-stopped
+    mem_limit: 2800m
+  caddy:
+    image: caddy:2.10.2-alpine
+    environment:
+      CADDY_SITE: ${CADDY_SITE:-localhost}
+    ports:
+      - "${HTTP_BIND:-0.0.0.0:80}:80"
+      - "${HTTPS_BIND:-0.0.0.0:443}:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      app:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:2019/config/"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    mem_limit: 256m
+volumes:
+  postgres:
+  caddy-data:
+  caddy-config:

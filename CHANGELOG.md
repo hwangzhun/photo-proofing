@@ -4,6 +4,7 @@
 
 - 默认 Compose 移除 Caddy，交由 1Panel 的反向代理提供入口；应用和可选对象存储使用可配置端口。
 - 内置 PostgreSQL 首次使用变量初始化，账号不匹配时明确提示，并在启动失败时正常关闭数据库。
+- Docker Hub `hwangzhun/photo-proofing:0.2.1` 的远端摘要为 `sha256:8d163a4a3eda3b2cf12ee43723e18cf7bce3a7bffa88adb599ec1781e6da18e3`，与本地镜像一致；Git 标签 `v0.2.1` 指向构建提交 `f80fe026e3526e096c7202d7ca2dc26e6861571b`。远端清单包含 `linux/amd64` 镜像。
 
 ## 0.2.0（2026-11-30）
 

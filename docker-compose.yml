@@ -15,10 +15,12 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?请配置 POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB:-photo}
       GO_BACKEND_URL: http://127.0.0.1:8080
-      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-caddy}
+      TRUSTED_PROXIES: ""
       SETUP_TOKEN_HASH: ${SETUP_TOKEN_HASH:-}
       OSS_CUSTOM_ENDPOINTS: ${OSS_CUSTOM_ENDPOINTS:-}
       TZ: ${TZ:-Asia/Shanghai}
+    ports:
+      - "${APP_BIND:-127.0.0.1:13000}:3000"
     volumes:
       - embedded-postgres:/var/lib/proofing-postgres
     healthcheck:
@@ -30,28 +32,5 @@ services:
     stop_grace_period: 35s
     restart: unless-stopped
     mem_limit: 3568m
-  caddy:
-    image: caddy:2.10.2-alpine
-    environment:
-      CADDY_SITE: ${CADDY_SITE:-localhost}
-    ports:
-      - "${HTTP_BIND:-0.0.0.0:80}:80"
-      - "${HTTPS_BIND:-0.0.0.0:443}:443"
-    volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy-data:/data
-      - caddy-config:/config
-    depends_on:
-      app:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:2019/config/"]
-      interval: 20s
-      timeout: 5s
-      retries: 5
-    restart: unless-stopped
-    mem_limit: 256m
 volumes:
   embedded-postgres:
-  caddy-data:
-  caddy-config:

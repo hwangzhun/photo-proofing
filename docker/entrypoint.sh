@@ -43,7 +43,8 @@ shutdown() {
     wait "$postgres_pid" 2>/dev/null || true
   fi
 }
-trap 'shutdown; exit 0' TERM INT
+trap 'exit 0' TERM INT
+trap shutdown EXIT
 
 if [[ "${PROOFING_EMBEDDED_POSTGRES:-false}" == "true" ]]; then
   PGDATA="${PGDATA:-/var/lib/proofing-postgres/data}"
@@ -65,10 +66,14 @@ if [[ "${PROOFING_EMBEDDED_POSTGRES:-false}" == "true" ]]; then
   done
   pg_isready -h 127.0.0.1 -p 5432 -U "$POSTGRES_USER" -d postgres >/dev/null
   # An interrupted first start can safely retry database creation.
-  psql -h /tmp -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d postgres <<'SQL'
+  if ! psql -h /tmp -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d postgres <<'SQL'
 \getenv dbname POSTGRES_DB
 SELECT format('CREATE DATABASE %I', :'dbname') WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = :'dbname')\gexec
 SQL
+  then
+    printf '%s\n' '数据库初始化检查失败：确认 POSTGRES_USER 与此数据卷首次初始化时的账户一致，并检查数据库日志。不会修改已有数据库账户或删除数据。' >&2
+    exit 1
+  fi
 fi
 
 proofing migrate &
@@ -85,6 +90,5 @@ processes+=("$!")
 
 status=0
 wait -n "${processes[@]}" ${postgres_pid:+"$postgres_pid"} || status=$?
-shutdown
 if ((status == 0)); then status=1; fi
 exit "$status"

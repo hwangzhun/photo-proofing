@@ -29,7 +29,7 @@ chmod 600 .env
 
 ### 应用与 PostgreSQL 使用同一镜像
 
-默认 Compose 在应用镜像中运行 PostgreSQL 18；使用自带 SeaweedFS 时，按下方说明配置存储。设置 `POSTGRES_USER`、`POSTGRES_DB` 和随机的 `POSTGRES_PASSWORD`；内置模式自动生成连接地址，忽略 `.env` 中的 `DATABASE_URL`。数据库仅监听容器回环地址，文件保存在 `embedded-postgres` 卷，容器更新不会删除该卷。Caddy 和可选的 SeaweedFS 仍是独立镜像。
+默认 Compose 在应用镜像中运行 PostgreSQL 18；使用自带 SeaweedFS 时，按下方说明配置存储。设置 `POSTGRES_USER`、`POSTGRES_DB` 和随机的 `POSTGRES_PASSWORD`；内置模式自动生成连接地址，忽略 `.env` 中的 `DATABASE_URL`。数据库仅监听容器回环地址，文件保存在 `embedded-postgres` 卷，容器更新不会删除该卷。应用默认监听宿主机 `127.0.0.1:13000`，使用 1Panel 反向代理提供 HTTPS；可选 SeaweedFS 仍是独立镜像。
 
 ```sh
 docker compose build app
@@ -37,11 +37,11 @@ docker compose up -d
 docker compose ps -a
 ```
 
-在 1Panel 的「容器 → 编排」中使用 `docker-compose.yml` 的内容创建编排；如需自带 SeaweedFS，还需合并 `docker-compose.storage.yml` 的服务配置。将 `POSTGRES_PASSWORD` 等 Compose 插值变量填入编排环境变量，同时通过 `PROOFING_ENV_FILE` 指向服务器上的应用环境文件；两者作用不同，应用仍需要认证和存储等运行时配置。初始化后修改 `POSTGRES_PASSWORD` 不会更改已有数据库密码，需通过 PostgreSQL 管理流程更改并同步配置。
+在 1Panel 的「容器 → 编排」中使用 `docker-compose.yml` 的内容创建编排；如需自带 SeaweedFS，还需合并 `docker-compose.storage.yml` 的服务配置。将 `POSTGRES_PASSWORD` 等 Compose 插值变量填入编排环境变量，同时通过 `PROOFING_ENV_FILE` 指向服务器上的应用环境文件；两者作用不同，应用仍需要认证和存储等运行时配置。首次使用空数据库卷时，数据库根据 Compose 插值变量 `POSTGRES_USER`、`POSTGRES_PASSWORD` 和 `POSTGRES_DB` 初始化。注意 `environment` 中的同名插值会覆盖 `env_file`：请在 1Panel 编排变量中设置这三项，仅修改应用环境文件不能保证生效。已有数据库卷不会重新初始化；修改环境变量不会自动创建或改名已有账户，也不会更改其密码。启动报账户不存在时，先核对首次初始化的账户与当前编排变量，保留数据卷。
 
 ### 使用外部 S3 兼容存储
 
-如果部署默认存储使用外部 S3，将 `COMPOSE_FILE` 改为 `docker-compose.yml`。先创建私有桶，给应用身份授予桶内的读取、上传、删除和分片操作权限。将服务端入口配置为 `S3_ENDPOINT`，将浏览器可解析的入口配置为 `S3_PUBLIC_ENDPOINT`，并根据站点入口配置 `CADDY_SITE`。两个存储端点必须指向同一桶。浏览器端 URL 会参与签名，反向代理须保留请求 Host。使用 Amazon S3 默认区域端点时可将这两个变量留空并指定 `S3_REGION`。
+如果部署默认存储使用外部 S3，将 `COMPOSE_FILE` 改为 `docker-compose.yml`。先创建私有桶，给应用身份授予桶内的读取、上传、删除和分片操作权限。将服务端入口配置为 `S3_ENDPOINT`，将浏览器可解析的入口配置为 `S3_PUBLIC_ENDPOINT`，并根据站点入口配置 `APP_URL`。两个存储端点必须指向同一桶。浏览器端 URL 会参与签名，反向代理须保留请求 Host。使用 Amazon S3 默认区域端点时可将这两个变量留空并指定 `S3_REGION`。
 
 ```sh
 docker compose build app
@@ -59,15 +59,12 @@ chmod 600 docker/storage-identity.json
 将身份文件中的两个凭证替换成与 `.env` 一致的值。身份文件也可通过 `S3_IDENTITY_FILE` 指向私有路径。本机 HTTP 验收可使用以下配置，其余环境变量保留在 `.env` 中。
 
 ```dotenv
-APP_URL=http://localhost:3080
-BETTER_AUTH_URL=http://localhost:3080
-CADDY_SITE=http://localhost
-HTTP_BIND=127.0.0.1:3080
-HTTPS_BIND=127.0.0.1:3443
+APP_URL=http://localhost:13000
+BETTER_AUTH_URL=http://localhost:13000
+APP_BIND=127.0.0.1:13000
 S3_ENDPOINT=http://object-storage:8333
-S3_PUBLIC_ENDPOINT=http://localhost:8333
-S3_CADDY_SITE=http://localhost:8333
-S3_BIND=127.0.0.1:8333
+S3_PUBLIC_ENDPOINT=http://localhost:18333
+S3_BIND=127.0.0.1:18333
 S3_FORCE_PATH_STYLE=true
 ```
 
@@ -77,7 +74,7 @@ docker compose -f docker-compose.yml -f docker-compose.storage.yml up -d
 docker compose -f docker-compose.yml -f docker-compose.storage.yml ps -a
 ```
 
-应用镜像包含前端、Go API、Worker 和 PostgreSQL，Compose 使用一个 `app` 容器运行这些进程。入口先启动数据库并执行迁移，再启动应用服务。统一健康检查覆盖页面、API、数据库和 Worker 心跳；迁移失败或任一服务进程退出都会使容器退出。数据库使用独立持久卷；Caddy 和对象存储保留独立服务及数据卷。Docker Hub 拉取部署见 [发布说明](RELEASE.md)。
+应用镜像包含前端、Go API、Worker 和 PostgreSQL，Compose 使用一个 `app` 容器运行这些进程。入口先启动数据库并执行迁移，再启动应用服务。统一健康检查覆盖页面、API、数据库和 Worker 心跳；迁移失败或任一服务进程退出都会使容器退出。数据库使用独立持久卷；可选对象存储保留独立服务及数据卷。Docker Hub 拉取部署见 [发布说明](RELEASE.md)。
 
 ### 初始化管理员
 
@@ -104,9 +101,13 @@ unset proofing_admin_password
 
 启用 SeaweedFS 时，给上面的 `docker compose` 命令添加与启动时相同的 `-f` 参数。
 
-### 域名与 HTTPS
+### 1Panel 反向代理与 HTTPS
 
-将工作台域名解析到 Caddy，放行 TCP 80 和 443。将 `CADDY_SITE` 填为域名，将 `APP_URL` 与 `BETTER_AUTH_URL` 填为同一 HTTPS 入口。使用内置桶时，可将独立存储域名也指向 Caddy，设置 `S3_CADDY_SITE=storage.example.com` 和 `S3_PUBLIC_ENDPOINT=https://storage.example.com`。应用和存储入口均应使用 HTTPS，浏览器才能在 HTTPS 页面内上传和读取签名对象。改动对象存储浏览器入口时重新构建镜像，使内容安全策略与签名地址一致。保留 Caddy 的数据卷以保存证书。
+在 1Panel「网站」中创建反向代理站点，绑定已解析到服务器的域名，并在 1Panel 配置 HTTPS 证书。将反向代理上游指向应用端口，例如同一宿主机网络环境使用 `http://127.0.0.1:13000`；将 `APP_URL` 和 `BETTER_AUTH_URL` 设为该站点的 HTTPS 地址。应用的 `/api/` 由 Next.js 转发到容器内 Go API，不需要额外的 Caddy 容器。
+
+如果 1Panel 反向代理运行在独立容器，其 `127.0.0.1` 指向代理容器自身，不能访问宿主机回环端口。应按 1Panel 网关的实际网络配置，让代理能访问应用：例如将 `APP_BIND` 改为宿主机可由代理访问的内网 IP 和端口，并用宿主机防火墙限制仅允许反向代理访问。不要把应用端口直接暴露到公网。此处的网络配置须在目标 1Panel 主机实际验证。
+
+使用 SeaweedFS 时，另外在 1Panel 配置存储域名的 HTTPS 反向代理指向 `S3_BIND` 对应地址，保留原始 Host，并将 `S3_PUBLIC_ENDPOINT` 设为该域名。部署应用和存储 HTTPS 入口后配置桶 CORS。存储浏览器入口参与构建时 CSP：改变 `S3_PUBLIC_ENDPOINT` 后需重新构建应用镜像。已发布的 `0.2.0` 镜像使用 `http://localhost:8333` 构建，因此本节 `18333` 示例或公网自定义存储域名也需要按对应地址重新构建；仅改运行时变量不会更新 CSP。
 
 ### S3 CORS
 
@@ -168,14 +169,14 @@ MIGRATIONS_DIR=prisma/migrations /tmp/photo-proofing migrate
 
 在三个加载了同样环境变量的终端分别运行 `/tmp/photo-proofing api`、`/tmp/photo-proofing worker` 和 `pnpm dev`。本地 Next.js 使用 `GO_BACKEND_URL` 同源转发浏览器 API。按前文配置安装码摘要后可直接在网页初始化；备用命令将容器命令换成 `/tmp/photo-proofing admin:create admin@example.com 摄影师`。默认入口为 `http://localhost:3000`。
 
-Compose 的 `app` 不直接映射宿主机端口，`TRUSTED_PROXIES` 默认为内部 `caddy` DNS 名称。API 只在直连地址属于配置的 IP、CIDR 或内部 DNS 解析结果时接受单个 `X-Forwarded-For` 地址；Caddy 覆盖客户端提供的该请求头。DNS 查询失败时使用直连地址。不要把客户端控制的域名或整个公网网段加入可信列表。直接访问 Next.js 端口时，API 请求经容器内回环地址转发，默认按该地址统一限流；公网使用 Caddy 入口。原生开发默认留空，旧 `TRUST_PROXY=true` 配置不再启用代理信任。
+默认仅映射 Next.js 端口，API 经容器内回环转发；Compose 将 `TRUSTED_PROXIES` 固定为空，不采信客户端转发 IP。登录及初始化的来源 IP 限流因此对经该入口的请求共同计数，而全实例限流仍生效。若需要按真实客户端 IP 限流，须另行设计并验证可信代理链，不能直接信任任意 `X-Forwarded-For`。
 
 | 变量                                           | 用途                                                     |
 | ---------------------------------------------- | -------------------------------------------------------- |
 | `DATABASE_URL`                                 | 外置数据库或本地开发的 PostgreSQL 连接；内置模式自动生成 |
 | `BETTER_AUTH_SECRET`                           | 至少 32 字符，用于认证及现有分享链接加密，随备份安全保管 |
 | `SETUP_TOKEN_HASH`                             | 64 位十六进制 SHA-256 摘要，仅首次网页初始化需要；初始化后移除 |
-| `TRUSTED_PROXIES`                              | 逗号分隔的可信代理 IP、CIDR 或内部 DNS 名称；原生默认留空，Compose 默认 `caddy` |
+| `TRUSTED_PROXIES`                              | 逗号分隔的可信代理 IP、CIDR 或内部 DNS 名称；原生默认留空，单端口 Compose 固定留空 |
 | `BETTER_AUTH_URL`、`APP_URL`                   | 浏览器访问的同一站点 Origin                              |
 | `GO_BACKEND_URL`                               | Next.js 读取 Go API 的地址，镜像固定为 `http://127.0.0.1:8080` |
 | `S3_ENDPOINT`、`S3_PUBLIC_ENDPOINT`            | 服务端连接地址和浏览器签名地址                           |
@@ -205,7 +206,7 @@ Windows 可将 `python3` 改为 `python` 或 `py -3`。逗号分隔的 TXT 加 `
 ```sh
 mkdir -p backup
 chmod 700 backup
-docker compose stop caddy
+# 先在 1Panel 关闭站点入口并确认没有写入
 docker compose exec -T app sh -c 'pg_dump -h /tmp -U "$POSTGRES_USER" -Fc "$POSTGRES_DB"' > backup/postgres.dump
 ```
 

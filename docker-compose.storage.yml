@@ -12,6 +12,8 @@ services:
       - -webdav=false
       - -admin.ui=false
       - -master.telemetry=false
+    ports:
+      - "${S3_BIND:-127.0.0.1:18333}:8333"
     volumes:
       - object-storage:/data
       - ${S3_IDENTITY_FILE:-./docker/storage-identity.json}:/etc/weed/identity.json:ro
@@ -30,12 +32,5 @@ services:
     depends_on:
       object-storage:
         condition: service_healthy
-  caddy:
-    environment:
-      S3_CADDY_SITE: ${S3_CADDY_SITE:-http://localhost:8333}
-    ports:
-      - "${S3_BIND:-127.0.0.1:8333}:8333"
-    volumes:
-      - ./docker/Caddyfile.storage:/etc/caddy/Caddyfile:ro
 volumes:
   object-storage:

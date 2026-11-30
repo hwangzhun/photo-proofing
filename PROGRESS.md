@@ -3,7 +3,7 @@
 ## 内置 PostgreSQL 镜像（2026-11-30）
 
 - 默认 Compose 使用包含 PostgreSQL 18 的应用镜像，数据库使用单独持久卷；另保留外置数据库 Compose 配置。
-- 隔离容器镜像构建、PostgreSQL 18 初始化、真实迁移、应用健康检查及同一容器重启后的数据保留通过。构建过程中补齐 PostgreSQL 所需动态库及匹配的 libpq。TypeScript、ESLint 和 Vitest 10 项通过；未在真实外部存储或生产环境验证。
+- 隔离容器镜像构建、PostgreSQL 18 初始化、真实迁移、应用健康检查及同一容器重启后的数据保留通过。已推送 `hwangzhun/photo-proofing:0.2.0`，远端摘要与推送结果一致，完整摘要见 CHANGELOG.md。构建过程中补齐 PostgreSQL 所需动态库及匹配的 libpq。TypeScript、ESLint 和 Vitest 10 项通过；未在真实外部存储或生产环境验证。
 
 ## 合并应用镜像（2026-11-26）
 

@@ -4,6 +4,7 @@
 
 - 默认镜像集成 PostgreSQL 18，与 Web、API 和 Worker 同容器运行；数据库单独使用持久卷。
 - 默认 Compose 使用内置数据库，支持全新部署。
+- 已发布 `hwangzhun/photo-proofing:0.2.0`（linux/amd64），Docker Hub 摘要 `sha256:7fc2100d010fbfb6534f86a87ec66ed2a6a685556ba24c0cfa41a6d43e799042`；标签 `v0.2.0` 指向构建提交 `a6619ea4e2110a65bbefd26f81622a459cd22796`。
 
 ## 0.1.1（2026-11-26）
 

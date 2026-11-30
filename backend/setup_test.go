@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -43,16 +42,6 @@ func TestSourceIPTrustBoundary(t *testing.T) {
 	}
 }
 
-func TestSetupTokenConfiguration(t *testing.T) {
-	for _, value := range []string{"", "placeholder", strings.Repeat("a", 63), strings.Repeat("z", 64), strings.Repeat("a", 64)} {
-		t.Setenv("SETUP_TOKEN_HASH", value)
-		_, configured := setupTokenHash()
-		if configured != (value == strings.Repeat("a", 64)) {
-			t.Fatalf("unexpected configuration result for length %d", len(value))
-		}
-	}
-}
-
 func TestPasswordWaitIsBounded(t *testing.T) {
 	app := backend{passwordSlots: make(chan struct{}, 1)}
 	app.passwordSlots <- struct{}{}
@@ -72,7 +61,8 @@ func TestAdminValidationAndCookies(t *testing.T) {
 		{"invalid", "摄影师", "a long password!", false},
 		{"admin@example.test", "", "a long password!", false},
 		{"admin@example.test", strings.Repeat("名", 101), "a long password!", false},
-		{"admin@example.test", "摄影师", strings.Repeat("p", 14), false},
+		{"admin@example.test", "摄影师", "", false},
+		{"admin@example.test", "摄影师", "p", true},
 		{"admin@example.test", "摄影师", strings.Repeat("p", 128), true},
 		{"admin@example.test", "摄影师", strings.Repeat("p", 129), false},
 	} {
@@ -139,14 +129,11 @@ func setupTestDatabase(t *testing.T) *pgxpool.Pool {
 
 func TestSetupAndLoginWithPostgres(t *testing.T) {
 	database := setupTestDatabase(t)
-	token := strings.Repeat("a", 64)
-	digest := sha256.Sum256([]byte(token))
-	t.Setenv("SETUP_TOKEN_HASH", hex.EncodeToString(digest[:]))
 	app := backend{db: database, origin: "https://example.test", secure: true, passwordSlots: make(chan struct{}, 2)}
 	handler := app.routes()
-	password := "A secure password 123!"
+	password := "Test!780"
 	email := "admin@example.test"
-	input := map[string]string{"token": token, "email": email, "name": "摄影师", "password": password}
+	input := map[string]string{"email": email, "name": "摄影师", "password": password}
 	call := func(method, path, body, ip, origin, contentType string, cookie *http.Cookie) *httptest.ResponseRecorder {
 		request := httptest.NewRequest(method, path, strings.NewReader(body))
 		request.RemoteAddr = ip + ":1234"
@@ -192,22 +179,16 @@ func TestSetupAndLoginWithPostgres(t *testing.T) {
 		}{
 			{`{}`, "https://evil.test", "application/json", 403},
 			{`{}`, app.origin, "text/plain", 415},
-			{`{"token":"wrong"}`, app.origin, "application/json", 403},
-			{`{}`, app.origin, "application/json", 403},
+			{`{}`, app.origin, "application/json", 400},
 			{`{"password":"` + strings.Repeat("x", 5000) + `"}`, app.origin, "application/json", 413},
-			{`{"token":"` + token + `","email":"bad","name":"摄影师","password":"` + password + `"}`, app.origin, "application/json", 400},
-			{`{"token":"` + token + `","email":"admin@example.test","name":"摄影师","password":"short"}`, app.origin, "application/json", 400},
+			{`{"email":"bad","name":"摄影师","password":"` + password + `"}`, app.origin, "application/json", 400},
+			{`{"email":"admin@example.test","name":"摄影师","password":""}`, app.origin, "application/json", 400},
 		} {
 			clearLimits()
 			response := call("POST", "/api/auth/setup", example.body, "192.0.2.1", example.origin, example.contentType, nil)
 			if response.Code != example.want || len(response.Result().Cookies()) != 0 {
 				t.Fatalf("invalid request status=%d, want %d: %s", response.Code, example.want, response.Body)
 			}
-		}
-		clearLimits()
-		t.Setenv("SETUP_TOKEN_HASH", "")
-		if response := request("/api/auth/setup", input, "192.0.2.1"); response.Code != 503 {
-			t.Fatalf("missing token configuration: %d", response.Code)
 		}
 		assertEmpty()
 	})

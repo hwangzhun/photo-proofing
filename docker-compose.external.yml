@@ -28,7 +28,6 @@ services:
     environment:
       GO_BACKEND_URL: http://127.0.0.1:8080
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-caddy}
-      SETUP_TOKEN_HASH: ${SETUP_TOKEN_HASH:-}
       OSS_CUSTOM_ENDPOINTS: ${OSS_CUSTOM_ENDPOINTS:-}
       TZ: ${TZ:-Asia/Shanghai}
     depends_on:

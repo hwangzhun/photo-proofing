@@ -9,15 +9,13 @@ test("首次网页初始化、登录及初始化入口关闭", async ({
     process.env.PLAYWRIGHT_SETUP !== "1",
     "仅对专用空数据库显式运行，每个浏览器项目使用独立实例",
   );
-  const token = process.env.PLAYWRIGHT_SETUP_TOKEN;
   const password = process.env.PLAYWRIGHT_ADMIN_PASSWORD;
   const email = process.env.PLAYWRIGHT_ADMIN_EMAIL;
-  if (!token || !password || !email || !baseURL)
+  if (!password || !email || !baseURL)
     throw new Error("缺少隔离初始化实例的配置");
   const status = await page.request.get("/api/auth/setup-status");
   expect(await status.json()).toEqual({
     initialized: false,
-    tokenConfigured: true,
   });
   await page.goto("/login");
   await expect(page).toHaveURL(/\/setup$/);
@@ -33,7 +31,7 @@ test("首次网页初始化、登录及初始化入口关闭", async ({
     path: testInfo.outputPath("setup.png"),
     fullPage: true,
   });
-  await page.getByLabel("一次性安装码").fill(token);
+  await expect(page.getByLabel("一次性安装码")).toHaveCount(0);
   await page.getByLabel("管理员名称").fill("初始化验收摄影师");
   await page.getByLabel("邮箱", { exact: true }).fill(email);
   await page.getByLabel("密码", { exact: true }).fill(password);
@@ -43,12 +41,6 @@ test("首次网页初始化、登录及初始化入口关闭", async ({
     page.getByRole("alert").filter({ hasText: "两次输入的密码不一致" }),
   ).toBeVisible();
   await page.getByLabel("确认密码", { exact: true }).fill(password);
-  await page.getByLabel("一次性安装码").fill("b".repeat(64));
-  await page.getByRole("button", { name: "创建管理员", exact: true }).click();
-  await expect(
-    page.getByRole("alert").filter({ hasText: "安装码无效" }),
-  ).toBeVisible();
-  await page.getByLabel("一次性安装码").fill(token);
   let releaseResponse: (() => void) | undefined;
   const responseGate = new Promise<void>((resolve) => {
     releaseResponse = resolve;
@@ -93,7 +85,7 @@ test("首次网页初始化、登录及初始化入口关闭", async ({
     await expect(anonymous).toHaveURL(/\/login$/);
     const rejected = await guest.request.post("/api/auth/setup", {
       headers: { origin: baseURL },
-      data: { token, name: "Another", email: "another@example.test", password },
+      data: { name: "Another", email: "another@example.test", password },
     });
     expect(rejected.status()).toBe(409);
     expect((await guest.request.get("/api/projects")).status()).toBe(401);

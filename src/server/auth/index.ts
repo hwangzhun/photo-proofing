@@ -11,7 +11,7 @@ const createAuth = () =>
     emailAndPassword: {
       enabled: true,
       disableSignUp: true,
-      minPasswordLength: 15,
+      minPasswordLength: 1,
     },
     rateLimit: {
       enabled: true,

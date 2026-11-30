@@ -285,7 +285,7 @@ func createAdmin(ctx context.Context, database *pgxpool.Pool, args []string, inp
 	}
 	password := strings.TrimSuffix(strings.TrimSuffix(string(data), "\n"), "\r")
 	if len(data) > 2048 {
-		return errors.New("密码须为 15 至 128 个字符")
+		return errors.New("密码最多 128 个字符")
 	}
 	if err := validateAdmin(email, name, password); err != nil {
 		return err
@@ -309,8 +309,11 @@ func validateAdmin(email, name, password string) error {
 	if name == "" || textLength(name) > 100 {
 		return invalid("管理员名称须为 1 至 100 个字符")
 	}
-	if length := textLength(password); length < 15 || length > 128 {
-		return invalid("密码须为 15 至 128 个字符")
+	if password == "" {
+		return invalid("请输入密码")
+	}
+	if textLength(password) > 128 {
+		return invalid("密码最多 128 个字符")
 	}
 	return nil
 }

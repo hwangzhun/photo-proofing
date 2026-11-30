@@ -18,7 +18,7 @@ export default async function SetupPage() {
   if (state[1].initialized) redirect("/login");
   return (
     <AuthShell>
-      <SetupForm tokenConfigured={state[1].tokenConfigured} />
+      <SetupForm />
     </AuthShell>
   );
 }

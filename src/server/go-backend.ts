@@ -18,9 +18,7 @@ export function goSession() {
 }
 
 export function goSetupStatus() {
-  return goRead<{ initialized: boolean; tokenConfigured: boolean }>(
-    "/api/auth/setup-status",
-  );
+  return goRead<{ initialized: boolean }>("/api/auth/setup-status");
 }
 
 export async function goRead<T>(path: string): Promise<T> {

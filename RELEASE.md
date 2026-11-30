@@ -15,7 +15,7 @@ Git 沿用 `main`。功能分支使用 `codex/<主题>`，提交信息使用 `fe
 以下为 Bash 示例；PowerShell 使用 `$env:变量名='值'` 设置环境变量。发布脚本不读取 `.env`，不会把数据库或存储密钥作为构建参数。
 
 1. 审查变更、更新 CHANGELOG.md 和 PROGRESS.md，执行 README 的验收命令。递增版本使用 `pnpm version <新版本> --no-git-tag-version`。
-2. 审查暂存文件后提交，再创建标签，例如 `git tag -a v0.2.1 -m 'Photo Proofing 0.2.1'`。标签须指向实际构建提交。
+2. 审查暂存文件后提交，再创建标签，例如 `git tag -a v0.3.0 -m 'Photo Proofing 0.3.0'`。标签须指向实际构建提交。
 3. 使用 Docker Hub 仓库 `hwangzhun/photo-proofing`，执行 `docker login`，凭证留在本机凭证管理器。
 4. 设置非敏感构建参数，检查、构建并推送：
 
@@ -29,7 +29,7 @@ pnpm release:build
 pnpm release:push
 ```
 
-仅产出 `hwangzhun/photo-proofing:0.2.1`，不增加 `web-`、`backend-` 标签。脚本发布前核对工作区、Git 标签、镜像版本和完整提交 SHA，推送后输出摘要。不自动更新 `latest`，以不可变摘要记录实际产物。
+脚本发布前核对工作区、Git 标签、镜像版本和完整提交 SHA。每次发布只推送当前版本的单一镜像，推送后输出摘要。以不可变摘要记录实际产物。
 
 当前仅标记经过验证的 `linux/amd64` 为支持平台。OCI Labels 记录版本及源提交。基础镜像固定版本号，尚未固定 digest，重新构建的字节可能不同，以实际发布摘要为准。
 
@@ -39,11 +39,13 @@ Web 存储 CSP 在 Next.js 构建时固化。默认适用于本机 SeaweedFS；�
 
 ## 拉取部署
 
-按 README 配置 `.env`、1Panel 反向代理和存储身份文件，然后设置：
+发布镜像须使用对应版本的 Compose 和配置说明。以下 `0.3.0` 示例配套使用 `v0.3.0` 标签中的 Compose、README 和环境配置示例。
+
+按对应版本的 README 配置 `.env`、1Panel 反向代理和存储身份文件，然后设置：
 
 ```dotenv
 PROOFING_IMAGE_REPOSITORY=hwangzhun/photo-proofing
-PROOFING_VERSION=0.2.1
+PROOFING_VERSION=0.3.0
 ```
 
 ```sh
@@ -59,7 +61,7 @@ docker compose logs app
 
 运维可使用同一镜像的 `migrate`、`api`、`worker`、`admin:create`、`health`、`worker:health` 命令替换默认 `serve`，例如 `docker compose run --rm app migrate`。升级须审核迁移并在隔离环境演练。
 
-Git 未配置远程；确认地址并获得推送授权后，才执行 `git remote add origin <地址>`、`git push -u origin main` 和 `git push origin v0.2.1`。
+Git 未配置远程。确认地址并获得推送授权后，可设置远程并推送 `main` 和对应版本标签。
 
 ## 本地快照
 
@@ -68,4 +70,4 @@ pnpm release:check --snapshot
 pnpm release:build --snapshot
 ```
 
-生成 `photo-proofing:0.2.1-snapshot`；未提交构建的 revision 带 `-dirty`。脚本禁止推送快照，不创建发布标签。
+生成 `photo-proofing:0.3.0-snapshot`。未提交构建的 revision 带 `-dirty`。快照仅供本地验证。

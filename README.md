@@ -25,11 +25,11 @@ cp .env.example .env
 chmod 600 .env
 ```
 
-写入独立随机的 `BETTER_AUTH_SECRET`、`POSTGRES_PASSWORD` 和对象存储凭证，可用 `openssl rand -hex 32` 生成随机值。内置数据库自动生成连接地址，无需配置 `DATABASE_URL`。示例配置通过 `COMPOSE_FILE` 默认启用保存在服务器数据卷的 SeaweedFS。
+写入独立随机的 `BETTER_AUTH_SECRET` 和对象存储凭证，可用 `openssl rand -hex 32` 生成随机值。内置数据库自动生成凭据和连接地址。示例配置通过 `COMPOSE_FILE` 默认启用保存在服务器数据卷的 SeaweedFS。
 
 ### 应用与 PostgreSQL 使用同一镜像
 
-默认 Compose 在应用镜像中运行 PostgreSQL 18；使用自带 SeaweedFS 时，按下方说明配置存储。设置 `POSTGRES_USER`、`POSTGRES_DB` 和随机的 `POSTGRES_PASSWORD`；内置模式自动生成连接地址，忽略 `.env` 中的 `DATABASE_URL`。数据库仅监听容器回环地址，文件保存在 `embedded-postgres` 卷，容器更新不会删除该卷。应用默认监听宿主机 `127.0.0.1:13000`，使用 1Panel 反向代理提供 HTTPS；可选 SeaweedFS 仍是独立镜像。
+默认 Compose 在应用镜像中运行 PostgreSQL 18。新卷首次启动会生成随机数据库用户名和密码，使用 `photo` 库，将凭据保存在 `embedded-postgres` 卷内的 `data.credentials`（权限 `0600`），并导出到应用进程环境。重启和容器重建会读取同一份凭据。数据库仅监听容器回环地址。应用默认监听宿主机 `127.0.0.1:13000`，使用 1Panel 反向代理提供 HTTPS。可选 SeaweedFS 使用独立镜像。
 
 ```sh
 docker compose build app
@@ -37,7 +37,9 @@ docker compose up -d
 docker compose ps -a
 ```
 
-在 1Panel 的「容器 → 编排」中使用 `docker-compose.yml` 的内容创建编排；如需自带 SeaweedFS，还需合并 `docker-compose.storage.yml` 的服务配置。将 `POSTGRES_PASSWORD` 等 Compose 插值变量填入编排环境变量，同时通过 `PROOFING_ENV_FILE` 指向服务器上的应用环境文件；两者作用不同，应用仍需要认证和存储等运行时配置。首次使用空数据库卷时，数据库根据 Compose 插值变量 `POSTGRES_USER`、`POSTGRES_PASSWORD` 和 `POSTGRES_DB` 初始化。注意 `environment` 中的同名插值会覆盖 `env_file`：请在 1Panel 编排变量中设置这三项，仅修改应用环境文件不能保证生效。已有数据库卷不会重新初始化；修改环境变量不会自动创建或改名已有账户，也不会更改其密码。启动报账户不存在时，先核对首次初始化的账户与当前编排变量，保留数据卷。
+在 1Panel 的「容器 → 编排」中使用 `docker-compose.yml` 创建编排。使用自带 SeaweedFS 时合并 `docker-compose.storage.yml` 的服务配置。通过 `PROOFING_ENV_FILE` 指定应用环境文件，供容器读取认证和存储配置。新部署的内置数据库凭据由镜像管理。
+
+从旧版内置 PostgreSQL 升级时，保留原数据卷，把原 `POSTGRES_USER`、`POSTGRES_PASSWORD`、`POSTGRES_DB` 提供给应用环境文件。若旧值只存于 1Panel 编排变量，先复制到 `PROOFING_ENV_FILE` 指向的文件。首次启动用 TCP 验证原库和凭据，成功后保存到卷，后续启动直接读取卷中凭据。升级前备份旧配置，回滚到旧镜像仍需使用原凭据。外置 PostgreSQL 继续由部署者配置连接串。使用 `docker-compose.external.yml` 启动独立数据库服务时，仍须提供该服务的 `POSTGRES_PASSWORD`。
 
 ### 使用外部 S3 兼容存储
 
@@ -78,17 +80,9 @@ docker compose -f docker-compose.yml -f docker-compose.storage.yml ps -a
 
 ### 初始化管理员
 
-首次启动前，在可信本机终端生成一次性安装码及其摘要（需要 Node.js）：
+空数据库启动后，登录页会跳转到 `/setup`。填写管理员名称、邮箱和两次密码即可创建账号。密码须非空且最多 128 个字符，支持粘贴和密码管理器。成功后回到登录页，需要手动登录。已有管理员时，网页和命令行均关闭初始化。后端或数据库故障时页面提示重试。
 
-```sh
-node --input-type=module -e 'import { randomBytes, createHash } from "node:crypto"; const token = randomBytes(32).toString("hex"); console.log("一次性安装码（保存后仅在初始化网页输入）：" + token); console.log("SETUP_TOKEN_HASH=" + createHash("sha256").update(token).digest("hex"));'
-```
-
-将输出的 `SETUP_TOKEN_HASH=...` 写入 `.env`，原始安装码保存在部署者的密码管理器中，不写入代码、URL 或日志。启动服务后访问站点，登录页会跳转 `/setup`，输入安装码、管理员名称、邮箱和两次密码。新密码须为 15 至 128 个字符，支持粘贴和密码管理器。成功后回到登录页，不自动登录。
-
-已有管理员时，网页和命令行都不能再创建账号。数据库状态是关闭初始化入口的依据；保留安装码摘要或重启均不会重新开放。成功后移除 `.env` 中的 `SETUP_TOKEN_HASH`，执行 `docker compose up -d app` 重建应用容器配置。未配置有效摘要时，页面提示部署者配置，禁止提交；后端或数据库故障时显示重试提示。
-
-公网首次初始化与日常登录均须使用 HTTPS；HTTP 仅用于本机回环地址开发。安装码只防止首次账号被抢注，不能替代 HTTPS。初始化限制每 IP 每 15 分钟 5 次、全实例每 15 分钟 30 次；登录限制每 IP 每分钟 8 次、每邮箱每 15 分钟 10 次，超限按 `Retry-After` 等待，不永久锁定账号。
+能访问未初始化实例的人可以创建首个管理员。开放公网反代前，请通过受限入口完成初始化，可使用仅供部署者访问的 HTTPS 站点或下方的命令行。初始化限制每 IP 每 15 分钟 5 次、全实例每 15 分钟 30 次。登录限制每 IP 每分钟 8 次、每邮箱每 15 分钟 10 次，超限按 `Retry-After` 等待。
 
 运维备用方式：建库及迁移后也可执行一次命令行初始化，密码规则和互斥锁与网页相同。命令从标准输入读取密码。
 
@@ -167,7 +161,7 @@ export GO_BACKEND_URL=http://127.0.0.1:8080
 MIGRATIONS_DIR=prisma/migrations /tmp/photo-proofing migrate
 ```
 
-在三个加载了同样环境变量的终端分别运行 `/tmp/photo-proofing api`、`/tmp/photo-proofing worker` 和 `pnpm dev`。本地 Next.js 使用 `GO_BACKEND_URL` 同源转发浏览器 API。按前文配置安装码摘要后可直接在网页初始化；备用命令将容器命令换成 `/tmp/photo-proofing admin:create admin@example.com 摄影师`。默认入口为 `http://localhost:3000`。
+在三个加载了同样环境变量的终端分别运行 `/tmp/photo-proofing api`、`/tmp/photo-proofing worker` 和 `pnpm dev`。本地 Next.js 使用 `GO_BACKEND_URL` 同源转发浏览器 API。可直接在网页初始化，或运行 `/tmp/photo-proofing admin:create admin@example.com 摄影师`。默认入口为 `http://localhost:3000`。
 
 默认仅映射 Next.js 端口，API 经容器内回环转发；Compose 将 `TRUSTED_PROXIES` 固定为空，不采信客户端转发 IP。登录及初始化的来源 IP 限流因此对经该入口的请求共同计数，而全实例限流仍生效。若需要按真实客户端 IP 限流，须另行设计并验证可信代理链，不能直接信任任意 `X-Forwarded-For`。
 
@@ -175,7 +169,6 @@ MIGRATIONS_DIR=prisma/migrations /tmp/photo-proofing migrate
 | ---------------------------------------------- | -------------------------------------------------------- |
 | `DATABASE_URL`                                 | 外置数据库或本地开发的 PostgreSQL 连接；内置模式自动生成 |
 | `BETTER_AUTH_SECRET`                           | 至少 32 字符，用于认证及现有分享链接加密，随备份安全保管 |
-| `SETUP_TOKEN_HASH`                             | 64 位十六进制 SHA-256 摘要，仅首次网页初始化需要；初始化后移除 |
 | `TRUSTED_PROXIES`                              | 逗号分隔的可信代理 IP、CIDR 或内部 DNS 名称；原生默认留空，单端口 Compose 固定留空 |
 | `BETTER_AUTH_URL`、`APP_URL`                   | 浏览器访问的同一站点 Origin                              |
 | `GO_BACKEND_URL`                               | Next.js 读取 Go API 的地址，镜像固定为 `http://127.0.0.1:8080` |
@@ -207,10 +200,10 @@ Windows 可将 `python3` 改为 `python` 或 `py -3`。逗号分隔的 TXT 加 `
 mkdir -p backup
 chmod 700 backup
 # 先在 1Panel 关闭站点入口并确认没有写入
-docker compose exec -T app sh -c 'pg_dump -h /tmp -U "$POSTGRES_USER" -Fc "$POSTGRES_DB"' > backup/postgres.dump
+docker compose exec -T app proofing-entrypoint db:dump > backup/postgres.dump
 ```
 
-对象存储应同时备份；使用内置 SeaweedFS 时可停止 `object-storage` 后备份其持久卷。恢复先在隔离环境演练：向空数据库使用 `pg_restore --exit-on-error --no-owner` 导入，并恢复对象桶及原密钥，再验证登录、历史选片与照片。内置模式启动时会自动迁移，恢复前须确保目标库为空且没有应用写入。
+对象存储应同时备份。使用内置 SeaweedFS 时可停止 `object-storage` 后备份其持久卷。若备份整个内置 PostgreSQL 卷，应先停库并将凭据文件一并加密保存。恢复先在隔离环境演练：向空数据库使用 `pg_restore --exit-on-error --no-owner` 导入，并恢复对象桶及原密钥，再验证登录、历史选片与照片。内置模式启动时会自动迁移，恢复前须确保目标库为空且没有应用写入。
 
 ## 更新和回滚
 
@@ -242,6 +235,6 @@ pnpm test:e2e
 
 Playwright 测试应连接隔离环境。可用 `PLAYWRIGHT_BASE_URL`、`PLAYWRIGHT_ADMIN_EMAIL` 和 `PLAYWRIGHT_ADMIN_PASSWORD` 指定测试实例。密码也可通过本地忽略的 `.local/admin-password` 提供。1,000 张照片的测试需要同步访问隔离数据库和对象存储，用 `PROOFING_LARGE_GALLERY=1 pnpm test:e2e large-gallery --project=desktop` 单独执行，并可用 `PROOFING_FIXTURE_ENV` 指定配置文件。
 
-初始化用例默认跳过。对专用空库设置 `PLAYWRIGHT_SETUP=1`、`PLAYWRIGHT_SETUP_TOKEN` 及管理员邮箱和密码后，运行 `pnpm test:e2e setup --project=desktop`；移动端用独立空库和实例运行 `--project=mobile`，不能对同一已初始化实例重复执行。Go 初始化集成测试用 `PROOFING_TEST_DATABASE_URL` 指向隔离测试库，会在随机独立 Schema 应用真实迁移并测试并发、回滚及限流，结束后仅删除该测试 Schema。
+初始化用例默认跳过。对专用空库设置 `PLAYWRIGHT_SETUP=1`、`PLAYWRIGHT_ADMIN_EMAIL` 和 `PLAYWRIGHT_ADMIN_PASSWORD` 后，运行 `pnpm test:e2e setup --project=desktop`。移动端用独立空库和实例运行 `--project=mobile`。Go 初始化集成测试用 `PROOFING_TEST_DATABASE_URL` 指向隔离测试库，会在随机独立 Schema 应用真实迁移并测试并发、回滚及限流，结束后仅删除该测试 Schema。
 
 新上传照片使用 `photo-proofing/{projectId}/photos/{uniqueId}/original.{extension}`，衍生图沿用原图目录；新 ZIP 使用 `photo-proofing/{projectId}/exports/{exportId}.zip`。内部存储目标定位前缀不会发送给对象存储。已有对象按数据库 Key 读取，历史空 Key 导出保留兼容回退；本次不搬迁或删除历史文件，工作室 Logo 目录不变。

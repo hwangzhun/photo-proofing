@@ -1,18 +1,71 @@
 #!/bin/bash
 set -euo pipefail
 
-if [[ "${PROOFING_EMBEDDED_POSTGRES:-false}" == "true" ]]; then
-  : "${POSTGRES_PASSWORD:?内置 PostgreSQL 必须配置 POSTGRES_PASSWORD}"
-  export POSTGRES_USER="${POSTGRES_USER:-photo}" POSTGRES_DB="${POSTGRES_DB:-photo}"
+command="${1:-serve}"
+legacy_credentials=false
+
+save_postgres_credentials() {
+  local temporary_file
+  temporary_file=$(mktemp -- "${credentials_file}.XXXXXX")
+  if ! printf '%s\0' "$POSTGRES_USER" "$POSTGRES_PASSWORD" "$POSTGRES_DB" > "$temporary_file" ||
+     ! mv -T -- "$temporary_file" "$credentials_file"; then
+    rm -f -- "$temporary_file"
+    return 1
+  fi
+}
+
+if [[ "${PROOFING_EMBEDDED_POSTGRES:-false}" == "true" && "$command" != "health" && "$command" != "worker:health" ]]; then
+  export PGDATA="${PGDATA:-/var/lib/proofing-postgres/data}"
+  credentials_file="${PGDATA}.credentials"
+  if [[ "$command" == "serve" ]]; then
+    mkdir -p -- "$(dirname -- "$PGDATA")"
+    exec 9>"${PGDATA}.lock"
+    flock -n 9 || { printf '%s\n' '已有应用正在使用此内置 PostgreSQL 数据卷。' >&2; exit 1; }
+  fi
+  export POSTGRES_USER POSTGRES_PASSWORD POSTGRES_DB
+  if [[ -e "$credentials_file" ]]; then
+    if ! {
+      IFS= read -r -d '' POSTGRES_USER &&
+      IFS= read -r -d '' POSTGRES_PASSWORD &&
+      IFS= read -r -d '' POSTGRES_DB &&
+      [[ -n "$POSTGRES_USER" && -n "$POSTGRES_PASSWORD" && -n "$POSTGRES_DB" ]]
+    } < "$credentials_file"; then
+      printf '%s\n' '无法读取内置 PostgreSQL 凭据文件，请检查数据卷及备份。' >&2
+      exit 1
+    fi
+  elif [[ -s "$PGDATA/PG_VERSION" ]]; then
+    if [[ -z "${POSTGRES_PASSWORD:-}" ]]; then
+      printf '%s\n' '此旧数据卷缺少保存的数据库凭据，请在应用 env_file 中提供原 POSTGRES_USER、POSTGRES_PASSWORD 和 POSTGRES_DB。' >&2
+      exit 1
+    fi
+    POSTGRES_USER="${POSTGRES_USER:-photo}"
+    POSTGRES_DB="${POSTGRES_DB:-photo}"
+    legacy_credentials=true
+  elif [[ "$command" == "serve" ]]; then
+    POSTGRES_USER="proofing_$(node -e 'process.stdout.write(require("node:crypto").randomBytes(16).toString("hex"))')"
+    POSTGRES_PASSWORD=$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("hex"))')
+    POSTGRES_DB=photo
+    save_postgres_credentials
+  else
+    printf '%s\n' '请先启动应用以初始化内置 PostgreSQL。' >&2
+    exit 1
+  fi
+  DATABASE_URL=$(node -e 'const user = encodeURIComponent(process.env.POSTGRES_USER); const password = encodeURIComponent(process.env.POSTGRES_PASSWORD); const database = encodeURIComponent(process.env.POSTGRES_DB); process.stdout.write(`postgresql://${user}:${password}@127.0.0.1:5432/${database}`)')
   export DATABASE_URL
-  DATABASE_URL=$(node -e 'const u = encodeURIComponent(process.env.POSTGRES_USER); const p = encodeURIComponent(process.env.POSTGRES_PASSWORD); const d = encodeURIComponent(process.env.POSTGRES_DB); process.stdout.write(`postgresql://${u}:${p}@127.0.0.1:5432/${d}`)')
 fi
 
-case "${1:-serve}" in
+case "$command" in
   health)
     proofing health
     proofing worker:health
     exec node -e "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
+    ;;
+  db:dump)
+    if [[ "${PROOFING_EMBEDDED_POSTGRES:-false}" != "true" ]]; then
+      printf '%s\n' 'db:dump 适用于内置 PostgreSQL。' >&2
+      exit 1
+    fi
+    PGPASSWORD="$POSTGRES_PASSWORD" exec pg_dump -w -h 127.0.0.1 -U "$POSTGRES_USER" -Fc "$POSTGRES_DB"
     ;;
   serve)
     ;;
@@ -47,8 +100,6 @@ trap 'exit 0' TERM INT
 trap shutdown EXIT
 
 if [[ "${PROOFING_EMBEDDED_POSTGRES:-false}" == "true" ]]; then
-  PGDATA="${PGDATA:-/var/lib/proofing-postgres/data}"
-  export PGDATA
   if [[ ! -s "$PGDATA/PG_VERSION" ]]; then
     mkdir -p "$PGDATA"
     password_file=$(mktemp)
@@ -65,13 +116,18 @@ if [[ "${PROOFING_EMBEDDED_POSTGRES:-false}" == "true" ]]; then
     sleep 1
   done
   pg_isready -h 127.0.0.1 -p 5432 -U "$POSTGRES_USER" -d postgres >/dev/null
-  # An interrupted first start can safely retry database creation.
-  if ! psql -h /tmp -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d postgres <<'SQL'
+  if [[ "$legacy_credentials" == "true" ]]; then
+    if ! PGPASSWORD="$POSTGRES_PASSWORD" psql -w -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c 'SELECT 1' >/dev/null; then
+      printf '%s\n' '旧数据卷验证失败，请核对原数据库账号、密码、库名与挂载。' >&2
+      exit 1
+    fi
+    save_postgres_credentials
+  elif ! psql -w -h /tmp -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d postgres <<'SQL'
 \getenv dbname POSTGRES_DB
 SELECT format('CREATE DATABASE %I', :'dbname') WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = :'dbname')\gexec
 SQL
   then
-    printf '%s\n' '数据库初始化检查失败：确认 POSTGRES_USER 与此数据卷首次初始化时的账户一致，并检查数据库日志。不会修改已有数据库账户或删除数据。' >&2
+    printf '%s\n' '内置 PostgreSQL 初始化检查失败，请核对数据库卷与日志。' >&2
     exit 1
   fi
 fi

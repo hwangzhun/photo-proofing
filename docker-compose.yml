@@ -11,12 +11,8 @@ services:
     env_file: ${PROOFING_ENV_FILE:-.env}
     environment:
       PROOFING_EMBEDDED_POSTGRES: "true"
-      POSTGRES_USER: ${POSTGRES_USER:-photo}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?请配置 POSTGRES_PASSWORD}
-      POSTGRES_DB: ${POSTGRES_DB:-photo}
       GO_BACKEND_URL: http://127.0.0.1:8080
       TRUSTED_PROXIES: ""
-      SETUP_TOKEN_HASH: ${SETUP_TOKEN_HASH:-}
       OSS_CUSTOM_ENDPOINTS: ${OSS_CUSTOM_ENDPOINTS:-}
       TZ: ${TZ:-Asia/Shanghai}
     ports:
